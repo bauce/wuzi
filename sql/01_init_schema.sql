@@ -1,6 +1,6 @@
 -- =============================================================================
 -- JQ 物资库存管理系统 - 生产初始化建表与基础数据脚本 (MySQL 8.0 / 8.4)
--- 对应 Alembic 迁移版本：b4c8d19e5f02 (head)
+-- 对应 Alembic 迁移版本：c5e92a1f8b03 (head)
 --
 -- 使用方式：
 -- 1. 如需新建数据库与账号，可先由管理员执行下方注释语句（按需修改密码）：
@@ -281,12 +281,29 @@ CREATE TABLE IF NOT EXISTS delivery_lines (
     CONSTRAINT delivery_lines_ibfk_4 FOREIGN KEY (warehouse_id) REFERENCES warehouses (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 16. 通知邮箱配置表（用于送货交接等消息提醒）
+CREATE TABLE IF NOT EXISTS mail_settings (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    enabled TINYINT(1) NOT NULL DEFAULT 0,
+    smtp_host VARCHAR(120) NOT NULL DEFAULT 'smtp.qq.com',
+    smtp_port BIGINT NOT NULL DEFAULT 465,
+    use_ssl TINYINT(1) NOT NULL DEFAULT 1,
+    sender_name VARCHAR(80) NOT NULL DEFAULT 'JQ 物资管理系统',
+    sender_email VARCHAR(120) NOT NULL DEFAULT '',
+    auth_code VARCHAR(256) NOT NULL DEFAULT '',
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT NULL,
+    PRIMARY KEY (id),
+    KEY updated_by (updated_by),
+    CONSTRAINT mail_settings_ibfk_1 FOREIGN KEY (updated_by) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 -- =============================================================================
 -- 基础必选数据（幂等写入）
 -- =============================================================================
 
 -- 标记当前迁移版本为 head
-INSERT IGNORE INTO alembic_version (version_num) VALUES ('b4c8d19e5f02');
+INSERT IGNORE INTO alembic_version (version_num) VALUES ('c5e92a1f8b03');
 
 -- 物资分类唯一共享根节点
 INSERT IGNORE INTO categories (name, parent_id, path)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { ElDialog, ElMessage, ElMessageBox, ElOption, ElSelect } from "element-plus";
 import { Plus, Refresh, Search, Printer } from "@element-plus/icons-vue";
 import SignaturePad from "./SignaturePad.vue";
@@ -11,9 +11,10 @@ const props = defineProps<{
   can: (a: string, w?: number, s?: number) => boolean;
   any: (a: string) => boolean;
   api: (path: string, body?: Row) => Promise<any>;
+  focusId?: number | null;
 }>();
 
-const emit = defineEmits(["reload"]);
+const emit = defineEmits(["reload", "focused"]);
 
 const list = ref<Row[]>([]);
 const loading = ref(false);
@@ -96,7 +97,23 @@ async function fetchList() {
   }
 }
 
-onMounted(fetchList);
+onMounted(() => {
+  fetchList();
+  if (props.focusId) {
+    openDetail(props.focusId);
+    emit("focused");
+  }
+});
+
+watch(
+  () => props.focusId,
+  (id) => {
+    if (id) {
+      openDetail(id);
+      emit("focused");
+    }
+  },
+);
 
 const statusTabs = ["全部", "待验收", "待更正", "待签字", "已入库", "已取消"];
 const counts = computed(() => {

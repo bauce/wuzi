@@ -22,6 +22,7 @@ GLOBAL = {
     "grant": "分配角色与范围",
     "audit": "查看授权日志",
     "deliver": "供应商送货与签字",
+    "mail_config": "配置通知邮箱",
 }
 SCOPED = {
     "warehouse": "查看库房与货架",

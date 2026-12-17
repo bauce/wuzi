@@ -247,3 +247,16 @@ delivery_lines = table(
 
 Index("ix_deliveries_status", deliveries.c.status)
 Index("ix_deliveries_time", deliveries.c.delivered_at)
+
+mail_settings = table(
+    "mail_settings",
+    Column("enabled", Boolean, nullable=False, server_default="0"),
+    Column("smtp_host", String(120), nullable=False, server_default="smtp.qq.com"),
+    Column("smtp_port", BigInteger, nullable=False, server_default="465"),
+    Column("use_ssl", Boolean, nullable=False, server_default="1"),
+    Column("sender_name", String(80), nullable=False, server_default="JQ 物资管理系统"),
+    Column("sender_email", String(120), nullable=False, server_default=""),
+    Column("auth_code", String(256), nullable=False, server_default=""),
+    Column("updated_at", DateTime, nullable=False, server_default=func.now()),
+    ref("updated_by", "users", True),
+)

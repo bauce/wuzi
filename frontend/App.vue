@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from "vue";
-import { ElDialog, ElMessage, ElSelect, ElOption } from "element-plus";
+import { ref, computed, onMounted, onBeforeUnmount } from "vue";
+import { ElDialog, ElMessage, ElPopover, ElSelect, ElOption } from "element-plus";
 import {
+  Bell,
   Key,
+  Message,
   OfficeBuilding as Building,
   Document,
   DocumentChecked,
@@ -30,6 +32,7 @@ import StockVisual from "./StockVisual.vue";
 import OrgPeople from "./OrgPeople.vue";
 import BigScreen from "./BigScreen.vue";
 import Deliveries from "./Deliveries.vue";
+import MailConfig from "./MailConfig.vue";
 type Row = Record<string, any>;
 const nav = [
   { key: "balances", title: "库存总览", icon: Box, action: "录入期初" },
@@ -49,6 +52,7 @@ const nav = [
 
   { key: "org", title: "部门与人员", icon: Building, action: "" },
   { key: "roles", title: "角色权限", icon: Key, action: "" },
+  { key: "mail", title: "邮箱配置", icon: Message, action: "" },
   { key: "audit", title: "授权日志", icon: Document, action: "" },
   { key: "flows", title: "出入库管理", icon: Tickets, action: "" },
   { key: "deliveries", title: "送货交接", icon: DocumentChecked, action: "" },
@@ -67,6 +71,10 @@ const sh = ref<number>();
 const balanceView = ref<"visual" | "table">("visual");
 const bigScreen = ref(false);
 const stockDetail = ref<Row>();
+const notifications = ref<Row>({ count: 0, items: [] });
+const notifOpen = ref(false);
+const focusDeliveryId = ref<number | null>(null);
+let notifTimer: number | undefined;
 const can = (a: string, w?: number, s?: number) =>
   !!data.value?.user.grants.some(
     (g: Row) =>
@@ -85,7 +93,9 @@ const visible = (k: string) =>
       ? can("deliver") || any("receive")
       : k === "org"
         ? any("people") || any("departments")
-        : ["items", "categories"].includes(k)
+        : k === "mail"
+          ? can("mail_config")
+          : ["items", "categories"].includes(k)
           ? any("catalog")
           : k === "warehouses"
             ? any("warehouse") || can("warehouse_add")
@@ -248,9 +258,26 @@ function openStockDetail(r: Row) {
     logs,
   };
 }
+async function fetchNotifications() {
+  if (!data.value) return;
+  try {
+    notifications.value = await api("notifications");
+  } catch {
+    // Ignore transient notification refresh failures
+  }
+}
+function openTodo(item: Row) {
+  notifOpen.value = false;
+  const idx = nav.findIndex((n) => n.key === item.target);
+  if (idx >= 0) go(idx);
+  if (item.target === "deliveries" && item.ref_id) {
+    focusDeliveryId.value = item.ref_id;
+  }
+}
 async function silentReload() {
   try {
     data.value = await api("workspace");
+    await fetchNotifications();
   } catch {
     // Ignore transient polling errors
   }
@@ -300,6 +327,10 @@ async function run(fn: () => Promise<void>) {
 }
 async function load() {
   data.value = await api("workspace");
+  await fetchNotifications();
+  if (!notifTimer && data.value) {
+    notifTimer = window.setInterval(fetchNotifications, 30000);
+  }
   if (!visible(key.value))
     go(
       Math.max(
@@ -317,8 +348,12 @@ async function enter() {
   await load();
 }
 async function leave() {
+  window.clearInterval(notifTimer);
+  notifTimer = undefined;
   await api("logout", {});
   data.value = undefined;
+  notifications.value = { count: 0, items: [] };
+  notifOpen.value = false;
   detail.value=undefined;go(0);
   systemOpen.value = false;
 }
@@ -335,6 +370,7 @@ async function save() {
   await load();
 }
 onMounted(() => run(load));
+onBeforeUnmount(() => window.clearInterval(notifTimer));
 </script>
 <template>
   <div v-if="ready && !data" class="auth">
@@ -440,6 +476,52 @@ onMounted(() => run(load));
           }}</span
         >
         <div class="head-right">
+          <ElPopover
+            v-model:visible="notifOpen"
+            placement="bottom-end"
+            :width="370"
+            trigger="click"
+          >
+            <template #reference>
+              <button
+                type="button"
+                class="notif-btn"
+                title="待办与消息通知"
+                aria-label="待办与消息通知"
+                @click="fetchNotifications"
+              >
+                <Bell />
+                <span v-if="notifications.count" class="badge">
+                  {{ notifications.count > 99 ? "99+" : notifications.count }}
+                </span>
+              </button>
+            </template>
+            <div class="notif-pop">
+              <div class="notif-head">
+                <b>待办与消息通知 ({{ notifications.count }})</b>
+                <button type="button" class="notif-ref" @click="fetchNotifications">
+                  <Refresh />刷新
+                </button>
+              </div>
+              <div v-if="notifications.items.length" class="notif-list">
+                <button
+                  type="button"
+                  v-for="item in notifications.items"
+                  :key="item.id"
+                  class="notif-item"
+                  @click="openTodo(item)"
+                >
+                  <div class="notif-top">
+                    <span class="notif-type" :class="item.level">{{ item.type }}</span>
+                    <small>{{ item.time.replace("T", " ") }}</small>
+                  </div>
+                  <b>{{ item.title }}</b>
+                  <p>{{ item.detail }}</p>
+                </button>
+              </div>
+              <p v-else class="notif-empty">当前暂无待办或异常预警</p>
+            </div>
+          </ElPopover>
           <span class="user-chip"
             >{{ data.user.name || data.user.username }} ·
             {{ admin ? "管理员" : "成员" }}</span
@@ -473,7 +555,13 @@ onMounted(() => run(load));
           :can="can"
           :any="any"
           :api="api"
+          :focus-id="focusDeliveryId"
+          @focused="focusDeliveryId = null"
           @reload="run(load)"
+        />
+        <MailConfig
+          v-else-if="key === 'mail'"
+          :api="api"
         />
         <Warehouses
           v-else-if="key === 'warehouses'"
@@ -897,5 +985,92 @@ onMounted(() => run(load));
 .detail-grid b {
   color: #133b39;
   overflow-wrap: anywhere;
+}
+.notif-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.notif-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #edf3f2;
+  padding-bottom: 8px;
+}
+.notif-head b {
+  color: #133b39;
+  font-size: 14px;
+}
+.notif-ref {
+  padding: 4px 8px;
+  font-size: 12px;
+  color: #0b7a6f;
+  background: #eaf6f3;
+}
+.notif-list {
+  display: grid;
+  gap: 8px;
+  max-height: 340px;
+  overflow: auto;
+}
+.notif-item {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #e1ecea;
+  background: #fafdfb;
+  text-align: left;
+}
+.notif-item:hover {
+  border-color: #0d9488;
+  background: #eff9f7;
+}
+.notif-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.notif-top small {
+  color: #6b8482;
+  font-size: 11px;
+}
+.notif-type {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+.notif-type.urgent {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.notif-type.warn {
+  background: #fef3c7;
+  color: #b45309;
+}
+.notif-type.info {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+.notif-item b {
+  font-size: 13px;
+  color: #143838;
+}
+.notif-item p {
+  margin: 0;
+  font-size: 12px;
+  color: #5b7574;
+  white-space: normal;
+}
+.notif-empty {
+  text-align: center;
+  padding: 22px 8px;
+  margin: 0;
+  font-size: 13px;
 }
 </style>

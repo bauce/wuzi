@@ -37,7 +37,7 @@ FLUSH PRIVILEGES;
    ```bash
    mysql -h <外部MySQL地址> -P 3306 -u jq_app -p jq_stock < sql/01_init_schema.sql
    ```
-   - 会创建全部 14 张业务表及 `alembic_version`（版本标记为 `b4c8d19e5f02`）。
+   - 会创建全部 15 张业务表及 `alembic_version`（版本标记为 `c5e92a1f8b03`）。
    - 自动初始化：`默认分类` 根节点、`供应商`/`物业`/`酒店管理` 顶层部门、默认管理员 `admin`（初始密码 `Admin@2026!JQ`）。
 
 2. **导入酒店物资管理全类型测试数据**（可选，仅用于测试环境）：
@@ -189,4 +189,4 @@ WORKERS=2
 - **Q3：容器日志报 `ZoneInfoNotFoundError: 'No time zone found with key Asia/Shanghai'`？**
   - 请使用本仓库最新的 [Dockerfile](Dockerfile) 重新构建镜像，其中已安装 `tzdata`。
 - **Q4：容器重启后报 `alembic` 表已存在错误？**
-  - 请确认使用 `sql/01_init_schema.sql` 初始化（它会自动写入 `alembic_version` 记录）；若是自建表结构但缺少 `alembic_version`，需核对当前版本并执行 `alembic stamp b4c8d19e5f02`。
+  - 请确认使用 `sql/01_init_schema.sql` 初始化（它会自动写入 `alembic_version` 记录）；若是自建表结构但缺少 `alembic_version`，需核对当前版本并执行 `alembic stamp c5e92a1f8b03`。

@@ -269,6 +269,38 @@ header {
   color: #b83227;
   border-color: #f3c4bf;
 }
+.notif-btn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 999px;
+  background: #f4f8f7;
+  color: #2c5553;
+  border: 1px solid #d8e5e3;
+  flex: none;
+}
+.notif-btn:hover {
+  background: #e5f4f1;
+  color: #0b7a6f;
+  border-color: #b2dad2;
+}
+.notif-btn .badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: white;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 0 0 2px white;
+}
 .bar-right {
   display: flex;
   align-items: center;

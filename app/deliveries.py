@@ -356,7 +356,10 @@ def register(app, dep):
                 str(did),
                 {"name": form.document, "supplier": sup_name},
             )
-            return {"id": did, "document": form.document}
+        from .notify import notify_delivery_event
+
+        notify_delivery_event(did, "created")
+        return {"id": did, "document": form.document}
 
     @app.post("/api/deliveries/{delivery_id}/revise")
     def revise_delivery(delivery_id: int, form: DeliveryRevise, user: dep):
@@ -424,7 +427,10 @@ def register(app, dep):
                 str(row.id),
                 {"name": row.document, "version": next_version},
             )
-            return {"id": row.id, "version": next_version, "status": "待验收"}
+        from .notify import notify_delivery_event
+
+        notify_delivery_event(delivery_id, "revised")
+        return {"id": delivery_id, "version": next_version, "status": "待验收"}
 
     @app.post("/api/deliveries/{delivery_id}/reject")
     def reject_delivery(delivery_id: int, form: DeliveryReject, user: dep):
@@ -492,7 +498,10 @@ def register(app, dep):
                 str(row.id),
                 {"name": row.document, "reason": form.reason},
             )
-            return {"id": row.id, "status": "待更正"}
+        from .notify import notify_delivery_event
+
+        notify_delivery_event(delivery_id, "rejected")
+        return {"id": delivery_id, "status": "待更正"}
 
     @app.post("/api/deliveries/{delivery_id}/inspect")
     def inspect_delivery(delivery_id: int, form: DeliveryInspect, user: dep):
@@ -594,7 +603,10 @@ def register(app, dep):
                 str(row.id),
                 {"name": row.document, "version": row.version},
             )
-            return {"id": row.id, "status": "待签字"}
+        from .notify import notify_delivery_event
+
+        notify_delivery_event(delivery_id, "inspected")
+        return {"id": delivery_id, "status": "待签字"}
 
     @app.post("/api/deliveries/{delivery_id}/sign")
     def sign_delivery(delivery_id: int, form: DeliverySign, user: dep):
@@ -779,11 +791,18 @@ def register(app, dep):
                 str(row.id),
                 {"name": row.document, "version": row.version},
             )
-            return {
-                "id": row.id,
-                "status": "已入库" if sup_done and keep_done else "待签字",
-                "posted": sup_done and keep_done,
-            }
+            posted = sup_done and keep_done
+        from .notify import notify_delivery_event
+
+        notify_delivery_event(
+            delivery_id,
+            "posted" if posted else f"signed_{form.side}",
+        )
+        return {
+            "id": delivery_id,
+            "status": "已入库" if posted else "待签字",
+            "posted": posted,
+        }
 
     @app.post("/api/deliveries/{delivery_id}/cancel")
     def cancel_delivery(delivery_id: int, user: dep):

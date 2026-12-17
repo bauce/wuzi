@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
-from . import deliveries as deliveries_api, flows
+from . import deliveries as deliveries_api, flows, notify as notify_api
 from .access import can, check, grants, log, need, read
 from .db import (
     balances,
@@ -113,6 +113,7 @@ def current(req: Request):
 register(app, Annotated[dict, Depends(current)])
 flows.register(app, Annotated[dict, Depends(current)])
 deliveries_api.register(app, Annotated[dict, Depends(current)])
+notify_api.register(app, Annotated[dict, Depends(current)])
 
 
 @app.exception_handler(IntegrityError)

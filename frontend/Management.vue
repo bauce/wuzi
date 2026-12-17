@@ -35,6 +35,7 @@ const logNames: Record<string, string> = {
   shelves: "货架",
   warehouses: "库房",
   deliveries: "送货单",
+  mail: "邮箱配置",
 };
 const logOps: Record<string, string> = {
   add: "新增",
