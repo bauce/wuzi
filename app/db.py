@@ -1,0 +1,198 @@
+import os
+import ssl
+
+from dotenv import load_dotenv
+from sqlalchemy import (
+    JSON,
+    URL,
+    BigInteger,
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    MetaData,
+    Numeric,
+    String,
+    Table,
+    UniqueConstraint,
+    create_engine,
+    func,
+)
+
+load_dotenv()
+socket = os.getenv("DB_SOCKET")
+url = URL.create(
+    "mysql+pymysql",
+    username=os.environ["DB_USER"],
+    password=os.environ["DB_PASSWORD"],
+    host=os.getenv("DB_HOST", "127.0.0.1"),
+    port=int(os.getenv("DB_PORT", "3306")),
+    database=os.environ["DB_NAME"],
+    query={
+        "charset": "utf8mb4",
+        **({"unix_socket": os.path.abspath(socket)} if socket else {}),
+    },
+)
+connect_args = {}
+db_ssl = os.getenv("DB_SSL", "false").strip().lower()
+if db_ssl in ("true", "1", "verify"):
+    connect_args["ssl"] = ssl.create_default_context()
+elif db_ssl in ("skip-verify", "require"):
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    connect_args["ssl"] = ctx
+elif db_ssl not in ("", "false", "0"):
+    raise ValueError("DB_SSL 仅支持 false / true / verify / skip-verify / require")
+
+
+connect_args["init_command"] = (
+    "SET SESSION sql_mode='ONLY_FULL_GROUP_BY,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'"
+)
+
+engine = create_engine(
+    url,
+    pool_pre_ping=True,
+    pool_size=int(os.getenv("DB_POOL_SIZE", "4")),
+    max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "2")),
+    connect_args=connect_args,
+    hide_parameters=True,
+)
+metadata = MetaData()
+
+
+def table(name, *columns):
+    return Table(
+        name,
+        metadata,
+        Column("id", BigInteger, primary_key=True),
+        *columns,
+        mysql_engine="InnoDB",
+        mysql_charset="utf8mb4",
+        mysql_collate="utf8mb4_0900_ai_ci",
+    )
+
+
+def field(name, length=80, **kwargs):
+    return Column(name, String(length), nullable=False, **kwargs)
+
+
+def ref(name, target, nullable=False):
+    return Column(name, BigInteger, ForeignKey(target + ".id"), nullable=nullable)
+
+
+def active():
+    return Column("active", Boolean, nullable=False, server_default="1")
+
+
+departments = table(
+    "departments",
+    field("name", unique=True),
+    ref("parent_id", "departments", True),
+    active(),
+)
+roles = table(
+    "roles",
+    field("name", unique=True),
+    Column("actions", JSON, nullable=False),
+    active(),
+)
+users = table(
+    "users",
+    field("username", unique=True),
+    field("password", 200),
+    field("role"),
+    Column("name", String(80)),
+    ref("department_id", "departments", True),
+    active(),
+)
+sessions = table(
+    "sessions",
+    ref("user_id", "users"),
+    field("digest", 64, unique=True),
+    Column("expires", DateTime, nullable=False),
+)
+categories = table(
+    "categories",
+    field("name"),
+    ref("parent_id", "categories", True),
+    field("path", 600, unique=True),
+)
+warehouses = table("warehouses", field("name", unique=True))
+shelves = table(
+    "shelves",
+    ref("warehouse_id", "warehouses"),
+    field("name"),
+    active(),
+    UniqueConstraint("warehouse_id", "name", name="uq_shelf"),
+)
+assignments = table(
+    "assignments",
+    ref("user_id", "users"),
+    ref("role_id", "roles"),
+    ref("warehouse_id", "warehouses", True),
+    ref("shelf_id", "shelves", True),
+)
+audit = table(
+    "access_log",
+    ref("actor", "users"),
+    field("action"),
+    field("target", 200),
+    Column("detail", JSON),
+    Column("created", DateTime, nullable=False, server_default=func.now()),
+)
+items = table(
+    "items",
+    field("code", unique=True),
+    field("name", index=True),
+    field("spec"),
+    field("brand", server_default=""),
+    field("model", server_default=""),
+    field("unit", 16),
+    ref("category_id", "categories"),
+    Column("expiry_required", Boolean, nullable=False),
+)
+
+
+def dimensions():
+    return [
+        ref("item_id", "items"),
+        ref("warehouse_id", "warehouses"),
+        field("location"),
+        ForeignKeyConstraint(
+            ["warehouse_id", "location"],
+            ["shelves.warehouse_id", "shelves.name"],
+            onupdate="CASCADE",
+        ),
+        field("batch"),
+        field("quality"),
+        Column("expiry", Date),
+        Column("qty", Numeric(18, 4), nullable=False),
+        Column("amount", Numeric(18, 2), nullable=False),
+    ]
+
+
+balances = table(
+    "balances",
+    *dimensions(),
+    UniqueConstraint(
+        "item_id", "warehouse_id", "location", "batch", "quality", name="uq_stock"
+    ),
+)
+entries = table(
+    "opening_entries",
+    Column("kind", String(16), nullable=False, server_default="期初"),
+    Column("document", String(80)),
+    Column("recipient", String(180)),
+    Column("occurred", DateTime, index=False),
+    *dimensions(),
+    field("request_id", 36, unique=True),
+    ref("user_id", "users"),
+    Column("cost", Numeric(18, 6), nullable=False),
+    Column("created", DateTime, nullable=False, server_default=func.now()),
+)
+
+Index("ix_journal_time", entries.c.occurred)

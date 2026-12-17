@@ -1,0 +1,329 @@
+import hashlib
+import os
+import secrets
+from datetime import UTC, date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Annotated
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
+
+from . import flows
+from .access import can, check, grants, log, need, read
+from .db import (
+    balances,
+    categories,
+    engine,
+    entries,
+    items,
+    sessions,
+    shelves,
+    users,
+    warehouses,
+)
+from .manage import register
+from .security import derive
+
+app = FastAPI(title="JQ 物资管理", docs_url=None, redoc_url=None, openapi_url=None)
+Text = Annotated[str, Field(min_length=1, max_length=80)]
+
+
+class Form(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+
+class Login(BaseModel):
+    username: Text
+    password: str = Field(max_length=256)
+
+
+class Named(Form):
+    name: Text
+
+
+class Category(Named):
+    parent_id: int | None = None
+
+
+class ProductDetails(Form):
+    brand: str = Field(default="", max_length=80)
+    model: str = Field(default="", max_length=80)
+
+
+class Item(Named, ProductDetails):
+    code: Text
+    category_id: int
+    spec: Text
+    unit: str = Field(min_length=1, max_length=16)
+    expiry_required: bool = False
+
+
+class Opening(Form):
+    request_id: UUID
+    item_id: int
+    warehouse_id: int
+    location: Text = "默认库位"
+    batch: str = Field(default="", max_length=80)
+    expiry: date | None = None
+    qty: Decimal = Field(gt=0, max_digits=18, decimal_places=4)
+    cost: Decimal = Field(ge=0, max_digits=18, decimal_places=6)
+
+
+def digest(s):
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+def now():
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def current(req: Request):
+    with engine.connect() as db:
+        row = (
+            db.execute(
+                select(users.c.id, users.c.username, users.c.role)
+                .join(sessions)
+                .where(
+                    sessions.c.digest == digest(req.cookies.get("jq", "")),
+                    sessions.c.expires > now(),
+                    users.c.active,
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if not row:
+            raise HTTPException(401, "请重新登录")
+        return {**row, "grants": grants(db, row)}
+
+
+register(app, Annotated[dict, Depends(current)])
+flows.register(app, Annotated[dict, Depends(current)])
+
+
+@app.exception_handler(IntegrityError)
+async def conflict(req, exc):
+    return JSONResponse({"detail": "记录重复或关联数据不存在，请刷新核对"}, 409)
+
+
+@app.post("/api/login")
+def login(form: Login, res: Response):
+    with engine.begin() as db:
+        user = db.execute(
+            select(users).where(users.c.username == form.username)
+        ).first()
+        salt, key = user.password.split(":") if user else ("00" * 16, "")
+        if (
+            not secrets.compare_digest(derive(form.password, salt), key)
+            or not user
+            or not user.active
+        ):
+            raise HTTPException(401, "账号或密码错误")
+        token = secrets.token_urlsafe(32)
+        db.execute(sessions.delete().where(sessions.c.expires <= now()))
+        db.execute(
+            sessions.insert().values(
+                user_id=user.id,
+                digest=digest(token),
+                expires=now() + timedelta(hours=8),
+            )
+        )
+    res.set_cookie(
+        "jq",
+        token,
+        httponly=True,
+        secure=os.getenv("COOKIE_SECURE", "true") == "true",
+        samesite="strict",
+        max_age=28800,
+    )
+    return {"ok": True}
+
+
+@app.post("/api/logout")
+def logout(req: Request, res: Response):
+    with engine.begin() as db:
+        db.execute(
+            sessions.delete().where(
+                sessions.c.digest == digest(req.cookies.get("jq", ""))
+            )
+        )
+    res.delete_cookie("jq")
+    return {"ok": True}
+
+
+@app.post("/api/categories")
+def category(form: Category, user: Annotated[dict, Depends(current)]):
+    need(user, "categories")
+    with engine.begin() as db:
+        if "/" in form.name:
+            raise HTTPException(422, "分类名称不能含 /")
+        if form.parent_id is None:
+            form.parent_id = db.execute(
+                select(categories.c.id).where(categories.c.parent_id.is_(None))
+            ).scalar_one()
+        parent = db.scalar(
+            select(categories.c.path).where(categories.c.id == form.parent_id)
+        )
+        if not parent:
+            raise HTTPException(422, "上级分类不存在")
+        path = parent + " / " + form.name
+        if len(path) > 600:
+            raise HTTPException(422, "分类路径过长")
+        return db.execute(
+            categories.insert().values(**form.model_dump(), path=path)
+        ).lastrowid
+
+
+@app.post("/api/warehouses")
+def warehouse(form: Named, user: Annotated[dict, Depends(current)]):
+    need(user, "warehouse_add")
+    with engine.begin() as db:
+        wid = db.execute(warehouses.insert().values(**form.model_dump())).lastrowid
+        db.execute(shelves.insert().values(warehouse_id=wid, name="默认库位"))
+        log(db, user, "warehouses.add", str(wid), form.model_dump())
+        return wid
+
+
+@app.post("/api/items")
+def item(form: Item, user: Annotated[dict, Depends(current)]):
+    need(user, "items")
+    with engine.begin() as db:
+        return db.execute(items.insert().values(**form.model_dump())).lastrowid
+
+
+@app.post("/api/items/{item_id}/details")
+def update_details(
+    item_id: int, form: ProductDetails, user: Annotated[dict, Depends(current)]
+):
+    need(user, "items")
+    with engine.begin() as db:
+        target = db.execute(
+            select(items).where(items.c.id == item_id).with_for_update()
+        ).first()
+        check(target is not None, "物资不存在", 404)
+        db.execute(
+            items.update().where(items.c.id == item_id).values(**form.model_dump())
+        )
+        return {"id": item_id}
+
+
+@app.post("/api/openings")
+def opening(form: Opening, user: Annotated[dict, Depends(current)]):
+    with engine.begin() as db:
+        slot = db.execute(
+            select(shelves)
+            .where(
+                shelves.c.warehouse_id == form.warehouse_id,
+                shelves.c.name == form.location,
+            )
+            .with_for_update()
+        ).first()
+        check(slot is not None and slot.active, "无权使用该货架或货架已停用")
+        need(user, "openings", form.warehouse_id, slot.id)
+        form.location = slot.name
+        # Serialize opening postings for this item, including competing first inserts.
+        item = db.execute(
+            select(items).where(items.c.id == form.item_id).with_for_update()
+        ).first()
+        if not item:
+            raise HTTPException(422, "物资不存在")
+        if item.expiry_required and not (form.batch and form.expiry):
+            raise HTTPException(422, "该物资必须填写批号和到期日")
+        if form.expiry and form.expiry < datetime.now(ZoneInfo("Asia/Shanghai")).date():
+            raise HTTPException(422, "过期物资不能作为合格库存入账")
+        amount = (form.qty * form.cost).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        if amount >= 10**16:
+            raise HTTPException(422, "金额超出范围")
+        data = form.model_dump(exclude={"cost", "request_id"})
+        data.update(quality="合格", amount=amount)
+        result = db.execute(
+            entries.insert().values(
+                **data,
+                occurred=flows.local_now(),
+                cost=form.cost,
+                request_id=str(form.request_id),
+                user_id=user["id"],
+            )
+        )
+        db.execute(balances.insert().values(**data))
+        return {
+            "id": result.lastrowid,
+            **(
+                {"amount": str(amount)}
+                if can(user, "amount", form.warehouse_id, slot.id)
+                else {}
+            ),
+        }
+
+
+@app.get("/api/workspace")
+def workspace(user: Annotated[dict, Depends(current)]):
+    with engine.connect() as db:
+
+        def rows(query):
+            return [dict(r) for r in db.execute(query).mappings()]
+
+        result, visible = read(db, user)
+        result.update(user=user, items=[], categories=[])
+        if any("issue" in g["actions"] for g in user["grants"]):
+            result["recipients"] = rows(
+                select(users.c.id, users.c.name, users.c.username).where(users.c.active)
+            )
+        item_ids = set()
+        for name, t in [("balances", balances), ("entries", entries)]:
+            allowed = [
+                sid for (wid, _), sid in visible.items() if can(user, name, wid, sid)
+            ]
+            query = (
+                select(t, shelves.c.id.label("shelf_id"))
+                .select_from(t.join(shelves))
+                .where(shelves.c.id.in_(allowed))
+            )
+            if t is entries:
+                query = query.add_columns(
+                    users.c.username, users.c.name.label("operator")
+                ).join_from(t, users)
+            else:
+                query = query.where(t.c.qty > 0)
+            result[name] = rows(query.order_by(t.c.id.desc()))
+            for r in result[name]:
+                item_ids.add(r["item_id"])
+                for k in ("request_id", "user_id"):
+                    r.pop(k, None)
+                for k in ("cost", "amount"):
+                    if not can(user, k, r["warehouse_id"], r["shelf_id"]):
+                        r.pop(k, None)
+                for k in ("qty", "cost", "amount"):
+                    if k in r:
+                        r[k] = str(r[k])
+        if can(user, "catalog") or any(
+            set(g["actions"]) & {"openings", "receive"} for g in user["grants"]
+        ):
+            result["items"] = rows(select(items).order_by(items.c.id.desc()))
+            result["categories"] = rows(select(categories).order_by(categories.c.path))
+        elif item_ids:
+            result["items"] = rows(select(items).where(items.c.id.in_(item_ids)))
+        return result
+
+
+@app.get("/api/health")
+def health():
+    """Lightweight health check verifying database connectivity."""
+    try:
+        with engine.connect() as db:
+            db.execute(text("SELECT 1"))
+        return {"status": "ok"}
+    except Exception:
+        return JSONResponse({"status": "error"}, 503)
+
+
+if os.path.isdir("frontend/dist"):
+    app.mount("/", StaticFiles(directory="frontend/dist", html=True))

@@ -1,0 +1,88 @@
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from app.main import app, engine
+from app.security import create_user
+
+
+def test_stock():
+    assert engine.url.database == "jq_stock_test"
+    nonce = uuid4().hex[:8]
+    c = TestClient(app)
+    assert c.get("/api/workspace").status_code == 401
+
+    def login(role):
+        name = role + nonce
+        create_user(name, "example-" + nonce, role)
+        assert (
+            c.post(
+                "/api/login", json={"username": name, "password": "example-" + nonce}
+            ).status_code
+            == 200
+        )
+
+    login("admin")
+
+    def add(path, **kw):
+        r = c.post("/api/" + path, json=kw)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    parent = add("categories", name=nonce)
+    child = add("categories", name="牛奶", parent_id=parent)
+    leaf = add("categories", name="全脂", parent_id=child)
+    cats = c.get("/api/workspace").json()["categories"]
+    assert [r["name"] for r in cats if r["parent_id"] is None] == ["默认分类"]
+    assert (
+        next(r["path"] for r in cats if r["id"] == leaf)
+        == f"默认分类 / {nonce} / 牛奶 / 全脂"
+    )
+    item = add(
+        "items",
+        name="纯牛奶",
+        category_id=child,
+        code=nonce,
+        spec="250ml",
+        unit="盒",
+        expiry_required=True,
+    )
+    a, b = [add("warehouses", name=nonce + name) for name in ("总仓", "餐饮仓")]
+    data = {
+        "item_id": item,
+        "warehouse_id": a,
+        "qty": "60",
+        "cost": "3",
+        "request_id": str(uuid4()),
+    }
+
+    def send(d):
+        return c.post("/api/openings", json=d).status_code
+
+    assert send(data) == 422
+    data.update(batch="01", expiry="2001-01-01")
+    assert send(data) == 422
+    data.update(expiry="2099-12-31")
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(send, [data, data])) == [200, 409]
+    assert send(dict(data, request_id=str(uuid4()))) == 409
+    assert (
+        send(dict(data, warehouse_id=b, request_id=str(uuid4()), qty="40", cost="3.5"))
+        == 200
+    )
+    info = c.get("/api/workspace").json()
+    for key in ("balances", "entries"):
+        assert sorted(r["amount"] for r in info[key] if r["item_id"] == item) == [
+            "140.00",
+            "180.00",
+        ]
+    c.post("/api/logout")
+    assert c.get("/api/workspace").status_code == 401
+    login("viewer")
+    assert send(data) == 403
+    info = c.get("/api/workspace").json()
+    assert all(
+        "amount" not in r and "cost" not in r
+        for r in info["entries"] + info["balances"]
+    )

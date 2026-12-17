@@ -1,0 +1,728 @@
+<script setup lang="ts">
+import { ref, computed, onMounted } from "vue";
+import { ElDialog, ElMessage, ElSelect, ElOption } from "element-plus";
+import {
+  User,
+  Key,
+  OfficeBuilding as Building,
+  Document,
+  Box,
+  Collection,
+  OfficeBuilding,
+  FolderOpened,
+  Tickets,
+  Setting,
+  ArrowDown,
+  ArrowRight,
+  SwitchButton,
+  Plus,
+  Search,
+  Right,
+  Refresh,
+} from "@element-plus/icons-vue";
+
+import Flows from "./Flows.vue";
+import Categories from "./Categories.vue";
+import Warehouses from "./Warehouses.vue";
+import Management from "./Management.vue";
+import StockVisual from "./StockVisual.vue";
+import OrgPeople from "./OrgPeople.vue";
+type Row = Record<string, any>;
+const nav = [
+  { key: "balances", title: "库存总览", icon: Box, action: "录入期初" },
+  { key: "items", title: "物资档案", icon: Collection, action: "新增物资" },
+  {
+    key: "categories",
+    title: "物资分类",
+    icon: FolderOpened,
+    action: "新增分类",
+  },
+  {
+    key: "warehouses",
+    title: "库房管理",
+    icon: OfficeBuilding,
+    action: "新增库房",
+  },
+
+  { key: "org", title: "部门与人员", icon: Building, action: "" },
+  { key: "roles", title: "角色权限", icon: Key, action: "" },
+  { key: "audit", title: "授权日志", icon: Document, action: "" },
+  { key: "flows", title: "出入库管理", icon: Tickets, action: "" },
+];
+const data = ref<Row>(),
+  ready = ref(false),
+  page = ref(nav[0]!),
+  busy = ref(false),
+  dialog = ref(false);
+const login = ref({ username: "", password: "" }),
+  form = ref<Row>({}),
+  q = ref(""),
+  wh = ref<number>(),
+  num = ref(1);
+const sh = ref<number>();
+const balanceView = ref<"visual" | "table">("visual");
+const can = (a: string, w?: number, s?: number) =>
+  !!data.value?.user.grants.some(
+    (g: Row) =>
+      g.actions.includes(a) &&
+      (g.warehouse_id == null || g.warehouse_id === w) &&
+      (g.shelf_id == null || g.shelf_id === s),
+  );
+const any = (a: string) =>
+  !!data.value?.user.grants.some((g: Row) => g.actions.includes(a));
+const systemOpen = ref(false);
+const system = (k: string) => !["balances", "flows"].includes(k);
+const visible = (k: string) =>
+  k === "flows"
+    ? ["entries", "receive", "issue", "openings", "transfer_out"].some(any)
+    : k === "org"
+      ? any("people") || any("departments")
+      : ["items", "categories"].includes(k)
+        ? any("catalog")
+        : k === "warehouses"
+          ? any("warehouse") || can("warehouse_add")
+          : any(k);
+const managed = computed(() => ["roles", "audit"].includes(key.value));
+const admin = computed(() => data.value?.user.role === "admin");
+const writable = computed(() =>
+  records("shelves").filter(
+    (r) => r.active && can("openings", r.warehouse_id, r.id),
+  ),
+);
+const available = computed(() =>
+  records("shelves").filter((r) => can(key.value, r.warehouse_id, r.id)),
+);
+
+const key = computed(() => page.value.key);
+const records = (k: string): Row[] => data.value?.[k] || [];
+const maps = computed(() =>
+  Object.fromEntries(
+    ["categories", "items", "warehouses"].map((k) => [
+      k,
+      new Map(records(k).map((r) => [r.id, r])),
+    ]),
+  ),
+);
+const stock = computed(() => ["balances", "flows"].includes(key.value));
+const rows = computed(() => {
+  const result = records(key.value).map((r) => {
+    const item = maps.value.items?.get(r.item_id) ?? r;
+    return {
+      ...r,
+      code: item.code,
+      name: item.name,
+      spec: item.spec,brand:item.brand,model:item.model,
+      unit: item.unit,
+      category: maps.value.categories?.get(item.category_id)?.path,
+
+      warehouse: maps.value.warehouses?.get(r.warehouse_id)?.name,
+    } as Row;
+  });
+  return result.filter(
+    (r) =>
+      (!stock.value ||
+        ((!wh.value || wh.value === r.warehouse_id) &&
+          (!sh.value || sh.value === r.shelf_id))) &&
+      [r.code, r.name,r.brand,r.model, r.spec, r.path, r.category, r.warehouse, r.batch]
+        .join(" ")
+        .toLowerCase()
+        .includes(q.value.trim().toLowerCase()),
+  );
+});
+const columns = computed(() => {
+  const base = { code: "物资编码", name: "物资名称",brand:"品牌",model:"型号", spec: "规格" };
+  if (key.value === "items")
+    return {
+      ...base,
+      unit: "基本单位",
+      category: "所属分类",
+      expiry_required: "效期管理",
+    };
+  return {
+    ...base,
+    warehouse: "库房",
+    location: "货架",
+    batch: "批号",
+    expiry: "到期日",
+    qty: "数量",
+    unit: "单位",
+    ...(any("amount") ? { amount: "金额（元）" } : {}),
+  };
+});
+const total = computed(() =>
+  records("balances").reduce(
+    (sum, r) => sum + BigInt(r.amount?.replace(".", "") || "0"),
+    0n,
+  ),
+);
+const money = computed(
+  () =>
+    "¥ " +
+    (total.value / 100n).toLocaleString("zh-CN") +
+    "." +
+    String(total.value % 100n).padStart(2, "0"),
+);
+function go(i: number) {
+  page.value = nav[i]!;
+  if (system(page.value.key)) systemOpen.value = true;
+  sh.value = undefined;
+  q.value = "";
+  wh.value = undefined;
+  num.value = 1;
+}
+const detail=ref<Row>()
+async function saveDetails(){
+ if(!detail.value)return
+ const {id,brand,model}=detail.value
+ await api('items/'+id+'/details',{brand,model})
+ detail.value=undefined
+ ElMessage.success('品牌型号已更新')
+ await load()
+}
+function open() {
+  if (
+    key.value === "balances" &&
+    (!records("items").length || !records("warehouses").length)
+  ) {
+    ElMessage.info("请先建立物资档案和库房");
+    return;
+  }
+  if (key.value === "items" && !records("categories").length) {
+    ElMessage.info("请先添加物资分类");
+    return;
+  }
+  form.value = stock.value
+    ? { request_id: crypto.randomUUID(), location: undefined, batch: "" }
+    : {};
+  dialog.value = true;
+}
+function genOpeningBatch(itemId?: number) {
+  const iso = new Date(Date.now() + 28800000).toISOString();
+  const day = iso.slice(0, 10).replace(/-/g, "");
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const arr = new Uint8Array(4);
+  crypto.getRandomValues(arr);
+  const rand = Array.from(arr, (v) => chars[v % chars.length]).join("");
+  const code = maps.value.items?.get(itemId)?.code || "";
+  const tag = String(code).replace(/[^A-Za-z0-9]/g, "").slice(-4).toUpperCase();
+  return tag ? `LOT-${day}-${tag}-${rand.slice(0, 3)}` : `LOT-${day}-${rand}`;
+}
+function onOpeningItemChange(itemId: number) {
+  const item = maps.value.items?.get(itemId);
+  if (item?.expiry_required && !form.value.batch) {
+    form.value.batch = genOpeningBatch(itemId);
+  }
+}
+async function api(path: string, body?: Row) {
+  const res = await fetch(
+    "/api/" + path,
+    body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : {},
+  );
+  const json = await res.json();
+  if (res.status === 401) {
+    data.value = undefined;
+    dialog.value = false;
+    if (!body) return;
+  }
+  if (!res.ok)
+    throw Error(
+      typeof json.detail === "string"
+        ? json.detail
+        : "请检查必填项、数字精度和日期",
+    );
+  return json;
+}
+async function run(fn: () => Promise<void>) {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    await fn();
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+  } finally {
+    busy.value = false;
+    ready.value = true;
+  }
+}
+async function load() {
+  data.value = await api("workspace");
+  if (!visible(key.value))
+    go(
+      Math.max(
+        0,
+        nav.findIndex((n) => visible(n.key)),
+      ),
+    );
+  num.value = 1;
+  wh.value = undefined;
+  sh.value = undefined;
+}
+async function enter() {
+  await api("login", login.value);
+  login.value.password = "";
+  await load();
+}
+async function leave() {
+  await api("logout", {});
+  data.value = undefined;
+  detail.value=undefined;go(0);
+  systemOpen.value = false;
+}
+async function save() {
+  const f = { ...form.value };
+  if (stock.value && !f.location) throw Error("请选择库房和货架");
+  if (!f.expiry) delete f.expiry;
+  await api(stock.value ? "openings" : key.value, f);
+  dialog.value = false;
+  num.value = 1;
+  q.value = "";
+  wh.value = undefined;
+  ElMessage.success("已保存");
+  await load();
+}
+onMounted(() => run(load));
+</script>
+<template>
+  <div v-if="ready && !data" class="auth">
+    <section class="hero">
+      <div class="brand"><Box /> JQ 物资管理</div>
+      <svg viewBox="0 0 480 350" aria-hidden="true">
+        <defs>
+          <g id="box" stroke="#153d40" stroke-width="2" stroke-linejoin="round">
+            <path fill="#a7e5c0" d="M0 0l83-42 83 42-83 42z" />
+            <path fill="#6bb99e" d="M0 0v86l83 42V42z" />
+            <path fill="#45917f" d="M83 42v86l83-42V0z" />
+            <path
+              fill="#edf6ce"
+              d="M34-17l83 42v27l16-8V17L50-25z"
+              stroke="none"
+            />
+            <path fill="#ebf4da" d="M12 42l37 19v22L12 64z" stroke="none" />
+            <path d="M18 50v10m4-8v10m5-7v10m3-8v10m7-7v10m5-7v10" />
+          </g>
+        </defs>
+        <g stroke="#82c7aa" opacity=".24">
+          <path
+            v-for="i in 11"
+            :key="i"
+            :d="
+              'M0 ' +
+              (i * 42 - 250) +
+              'l480 240 M0 ' +
+              (i * 42 - 10) +
+              'l480 -240'
+            "
+          />
+        </g>
+        <use href="#box" x="68" y="162" />
+        <use href="#box" x="240" y="162" />
+        <use href="#box" x="154" y="206" />
+        <use href="#box" x="154" y="70" />
+      </svg>
+      <small>JQ &nbsp; / &nbsp; INVENTORY MANAGEMENT</small>
+    </section>
+    <form class="login" @submit.prevent="run(enter)">
+      <h1>登录系统</h1>
+      <p>使用单位分配的账号访问物资管理系统</p>
+      <label
+        >账号<input
+          autocomplete="username"
+          v-model="login.username"
+          required
+          placeholder="请输入账号"
+      /></label>
+      <label
+        >密码<input
+          v-model="login.password"
+          type="password"
+          autocomplete="current-password"
+          required
+          placeholder="请输入密码"
+      /></label>
+      <button class="primary" :disabled="busy">登录 <Right /></button>
+    </form>
+  </div>
+  <div v-else-if="data" class="shell">
+    <aside>
+      <div class="brand"><Box /> JQ 物资管理</div>
+      <nav>
+        <template v-for="(n, i) in nav" :key="n.key">
+          <button
+            v-if="!system(n.key) && visible(n.key)"
+            :class="{ active: key === n.key }"
+            @click="go(i)"
+          >
+            <component :is="n.icon" />{{ n.title }}
+          </button>
+        </template>
+        <button
+          v-if="nav.some((n) => system(n.key) && visible(n.key))"
+          :aria-expanded="systemOpen"
+          @click="systemOpen = !systemOpen"
+        >
+          <Setting />系统管理<component
+            style="margin-left: auto; width: 14px"
+            :is="systemOpen ? ArrowDown : ArrowRight"
+          />
+        </button>
+        <div v-if="systemOpen" class="subnav">
+          <template v-for="(n, i) in nav" :key="n.key">
+            <button
+              v-if="system(n.key) && visible(n.key)"
+              :class="{ active: key === n.key }"
+              @click="go(i)"
+            >
+              <component :is="n.icon" />{{ n.title }}
+            </button></template
+          >
+        </div>
+      </nav>
+      <button @click="run(leave)"><SwitchButton />退出登录</button>
+    </aside>
+    <main>
+      <header>
+        <span
+          >{{ system(key) ? "系统管理" : "物资管理" }}　/　{{
+            page.title
+          }}</span
+        ><b>{{ data.user.username }} · {{ admin ? "管理员" : "成员" }}</b>
+      </header>
+      <section class="content">
+        <div v-if="!visible(key)" class="empty">
+          暂无可用菜单，请联系管理员分配角色。
+        </div>
+        <Flows
+          v-else-if="key === 'flows'"
+          :data="data"
+          :can="can"
+          :api="api"
+          @reload="run(load)"
+          @opening="open"
+        />
+        <Warehouses
+          v-else-if="key === 'warehouses'"
+          :data="data"
+          :can="can"
+          :api="api"
+          @reload="run(load)"
+        />
+        <Categories
+          v-else-if="key === 'categories'"
+          :data="data"
+          :edit="can('categories')"
+          :api="api"
+          @reload="run(load)"
+        />
+        <OrgPeople
+          v-else-if="key === 'org'"
+          :data="data"
+          :api="api"
+          :can="can"
+          @reload="run(load)"
+        />
+        <Management
+          v-else-if="managed"
+          :key="key"
+          :kind="key"
+          :data="data"
+          :api="api"
+          :can="can"
+          @reload="run(load)"
+        />
+        <template v-else>
+          <div class="bar">
+            <h1>{{ page.title }}</h1>
+            <div class="bar-right">
+              <div
+                v-if="key === 'balances'"
+                class="view-switch"
+                role="group"
+                aria-label="库存展示模式"
+              >
+                <button
+                  type="button"
+                  :class="{ active: balanceView === 'visual' }"
+                  :aria-pressed="balanceView === 'visual'"
+                  @click="balanceView = 'visual'"
+                >
+                  可视化视图
+                </button>
+                <button
+                  type="button"
+                  :class="{ active: balanceView === 'table' }"
+                  :aria-pressed="balanceView === 'table'"
+                  @click="balanceView = 'table'"
+                >
+                  列表视图
+                </button>
+              </div>
+              <button
+                v-if="page.action && (stock ? writable.length : can(key))"
+                type="button"
+                class="primary"
+                @click="open"
+              >
+                <Plus />{{ page.action }}
+              </button>
+            </div>
+          </div>
+          <div v-if="key === 'balances'" class="metrics">
+            <article
+              v-for="(v, k) in {
+                物资种类: data.items.length,
+                库房数量: new Set(available.map((r) => r.warehouse_id)).size,
+                库存明细: data.balances.length,
+                ...(any('amount')
+                  ? data.balances.some((r: Row) => r.amount === undefined)
+                    ? { 可见金额: money }
+                    : { 库存总额: money }
+                  : {}),
+              }"
+              :key="k"
+            >
+              {{ k }}<strong>{{ v }}</strong>
+            </article>
+          </div>
+          <StockVisual
+            v-if="key === 'balances' && balanceView === 'visual'"
+            :data="data"
+            :available="available"
+            :maps="maps"
+            :can="can"
+            :any="any"
+            :columns="columns"
+            @reload="run(load)"
+          />
+          <section v-else class="panel">
+            <div class="tools">
+              <label class="search"
+                ><Search /><input
+                  v-model="q"
+                  aria-label="搜索"
+                  placeholder="名称、编码、品牌、型号或分类"
+                  @input="num = 1"
+              /></label>
+              <ElSelect
+                v-if="stock"
+                v-model="wh"
+                clearable
+                placeholder="全部库房"
+                style="width: 156px"
+                @change="
+                  num = 1;
+                  sh = undefined;
+                "
+                ><ElOption
+                  v-for="w in data.warehouses.filter((w: Row) =>
+                    available.some((s) => s.warehouse_id === w.id),
+                  )"
+                  :key="w.id"
+                  :value="w.id"
+                  :label="w.name"
+              /></ElSelect>
+              <ElSelect
+                v-if="stock"
+                v-model="sh"
+                clearable
+                filterable
+                placeholder="全部货架"
+                style="width: 200px"
+                @change="num = 1"
+              >
+                <ElOption
+                  v-for="s in available.filter(
+                    (s) => !wh || s.warehouse_id === wh,
+                  )"
+                  :key="s.id"
+                  :value="s.id"
+                  :label="
+                    (wh
+                      ? ''
+                      : maps.warehouses?.get(s.warehouse_id)?.name + ' / ') +
+                    s.name
+                  "
+              /></ElSelect>
+              <button aria-label="刷新" @click="run(load)"><Refresh /></button>
+            </div>
+            <div
+              class="scroll"
+              tabindex="0"
+              role="region"
+              :aria-label="page.title"
+            >
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col" v-for="(title, k) in columns" :key="k">
+                      {{ title }}
+                    </th>
+                  <th v-if="key==='items'&&can('items')">操作</th></tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="r in rows.slice((num - 1) * 15, num * 15)"
+                    :key="r.id"
+                  >
+                    <td v-for="(_, k) in columns" :key="k">
+                      {{
+                        k === "expiry_required"
+                          ? r[k]
+                            ? "启用"
+                            : "关闭"
+                          : r[k] || "—"
+                      }}
+                    </td>
+                   <td v-if="key==='items'&&can('items')"><button style="color:#087969" @click="detail={...r}">编辑品牌型号</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="empty" v-if="!rows.length">
+              <Box />{{ q || wh ? "没有符合条件的记录" : "暂无记录" }}
+              <div v-if="admin && key === 'balances' && !data.balances.length">
+                首次使用请依次完成 <button @click="go(2)">添加分类</button> →
+                <button @click="go(1)">建立档案</button> →
+                <button @click="go(3)">新增库房</button> → 录入期初
+              </div>
+            </div>
+            <footer>
+              共 {{ rows.length }} 条
+              <button :disabled="num === 1" @click="num--">上一页</button
+              >{{ num
+              }}<button :disabled="num * 15 >= rows.length" @click="num++">
+                下一页
+              </button>
+            </footer>
+          </section>
+        </template>
+      </section>
+    </main>
+    <ElDialog :model-value="!!detail" title="编辑品牌型号" width="min(460px,94vw)" @close="detail=undefined">
+    <form v-if="detail" @submit.prevent="run(saveDetails)">
+    <p>{{detail.code}} · {{detail.name}} · {{detail.spec}}</p>
+    <label>品牌<input v-model="detail.brand" maxlength="80"/></label><label>型号<input v-model="detail.model" maxlength="80"/></label>
+    <div class="end"><button type="button" @click="detail=undefined">取消</button><button class="primary" :disabled="busy">保存</button></div></form>
+    </ElDialog>
+    <ElDialog
+      v-model="dialog"
+      :title="stock ? '录入期初' : page.action"
+      width="min(460px,94vw)"
+      :close-on-click-modal="false"
+    >
+      <form @submit.prevent="run(save)">
+        <template v-if="stock">
+          <label
+            >物资<ElSelect v-model="form.item_id" filterable @change="onOpeningItemChange"
+              ><ElOption
+                v-for="r in data.items"
+                :key="r.id"
+                :value="r.id"
+                :label="
+                  [r.code, r.name,r.brand,r.model, r.spec, r.unit].filter(Boolean).join(' · ')
+                " /></ElSelect
+          ></label>
+          <label
+            >库房<ElSelect
+              v-model="form.warehouse_id"
+              filterable
+              @change="form.location = undefined"
+              ><ElOption
+                v-for="r in data.warehouses.filter((w: Row) =>
+                  writable.some((s) => s.warehouse_id === w.id),
+                )"
+                :key="r.id"
+                :value="r.id"
+                :label="r.name" /></ElSelect
+          ></label>
+          <label
+            >货架<ElSelect
+              v-model="form.location"
+              filterable
+              :disabled="!form.warehouse_id"
+              ><ElOption
+                v-for="s in writable.filter(
+                  (s) => s.warehouse_id === form.warehouse_id,
+                )"
+                :key="s.id"
+                :label="s.name"
+                :value="s.name" /></ElSelect
+          ></label>
+          <div class="pair">
+            <label
+              >数量<input required inputmode="decimal" v-model="form.qty"
+            /></label>
+            <label
+              >单位成本（元）<input
+                required
+                inputmode="decimal"
+                v-model="form.cost"
+            /></label>
+          </div>
+          <div class="pair">
+            <label>
+              批号
+              <div class="input-with-btn">
+                <input
+                  v-model="form.batch"
+                  maxlength="80"
+                  placeholder="效期物资自动生成"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                />
+                <button
+                  type="button"
+                  class="gen-btn"
+                  @click="form.batch = genOpeningBatch(form.item_id)"
+                >
+                  自动生成
+                </button>
+              </div>
+            </label>
+            <label>到期日<input type="date" v-model="form.expiry" /></label>
+          </div>
+          <p>
+            效期物资必填批号及到期日。同仓、货架和批次仅可初始化一次，保存后直接入账。
+          </p>
+        </template>
+        <template v-else>
+          <label
+            >名称<input required v-model="form.name" maxlength="80"
+          /></label>
+          <label
+            >所属分类<ElSelect v-model="form.category_id" filterable clearable
+              ><ElOption
+                v-for="r in data.categories"
+                :key="r.id"
+                :value="r.id"
+                :label="r.path" /></ElSelect
+          ></label>
+          <template v-if="key === 'items'">
+            <label>物资编码<input required v-model="form.code" /></label>
+            <div class="pair"><label>品牌<input v-model="form.brand" maxlength="80" placeholder="选填"/></label><label>型号<input v-model="form.model" maxlength="80" placeholder="选填"/></label></div>
+            <div class="pair">
+              <label>规格<input required v-model="form.spec" /></label
+              ><label>基本单位<input required v-model="form.unit" /></label>
+            </div>
+            <label
+              ><input type="checkbox" v-model="form.expiry_required" />
+              启用批次效期管理</label
+            >
+          </template></template
+        >
+        <div class="end">
+          <button type="button" @click="dialog = false">取消</button
+          ><button class="primary" :disabled="busy">
+            {{ stock ? "确认入账" : "保存" }}
+          </button>
+        </div>
+      </form></ElDialog
+    >
+  </div>
+</template>
