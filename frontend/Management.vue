@@ -34,6 +34,18 @@ const logNames: Record<string, string> = {
   roles: "角色",
   shelves: "货架",
   warehouses: "库房",
+  deliveries: "送货单",
+};
+const logOps: Record<string, string> = {
+  add: "新增",
+  edit: "修改",
+  revise: "更正",
+  reject: "退回",
+  inspect: "核验",
+  sign_supplier: "供方签字",
+  sign_keeper: "收方签字",
+  post: "双签入库",
+  cancel: "取消",
 };
 
 const f = ref<Row>({});
@@ -76,7 +88,7 @@ function cells(r: Row): string[] {
   return [
     r.created.replace("T", " "),
     r.username,
-    (op === "add" ? "新增" : "修改") + (logNames[type] || type),
+    (logOps[op] || "操作") + (logNames[type] || type),
     r.detail?.name || "",
   ];
 }

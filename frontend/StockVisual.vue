@@ -14,7 +14,7 @@ const props = defineProps<{
   columns: Record<string, string>;
 }>();
 
-const emit = defineEmits(["reload"]);
+const emit = defineEmits(["reload", "detail"]);
 
 const mode = ref<"warehouse" | "category">("warehouse");
 const query = ref("");
@@ -453,12 +453,13 @@ const tree = computed(() => ({
     </div>
     <div class="scroll" v-if="currentRows.length" tabindex="0" role="region" aria-label="节点库存明细">
       <table>
-        <thead>
+          <thead>
           <tr>
             <th scope="col" v-for="(title, k) in columns" :key="k">
               {{ title }}
             </th>
             <th scope="col">效期状态</th>
+            <th scope="col">操作</th>
           </tr>
         </thead>
         <tbody>
@@ -475,6 +476,9 @@ const tree = computed(() => ({
               </span>
               <span v-else-if="r.expiry" class="on">正常</span>
               <span v-else>—</span>
+            </td>
+            <td class="actions">
+              <button type="button" @click="emit('detail', r)">详情</button>
             </td>
           </tr>
         </tbody>

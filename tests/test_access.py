@@ -130,3 +130,33 @@ def test_delegation_and_reset():
     post(c, "login", 401, username=target["username"], password=pw)
     post(c, "login", username=target["username"], password="reset" + pw)
     assert "reset" + pw not in a.get("/api/workspace").text
+
+
+def test_short_password_and_qq_email():
+    assert engine.url.database == "jq_stock_test"
+    n = uuid4().hex[:8]
+    a, b = TestClient(app), TestClient(app)
+    create_user("adm_" + n, "1234", "admin")
+    assert a.post("/api/login", json={"username": "adm_" + n, "password": "1234"}).status_code == 200
+
+    role_id = a.post("/api/manage/roles", json={"name": "r_" + n, "actions": ["balances"]}).json()
+    bad_payload = {
+        "name": "测试非QQ",
+        "username": "u_bad_" + n,
+        "email": "user@163.com",
+        "password": "123",
+        "assignments": [{"role_id": role_id}],
+    }
+    assert a.post("/api/manage/people", json=bad_payload).status_code == 422
+
+    ok_payload = {
+        **bad_payload,
+        "name": "测试QQ",
+        "username": "u_ok_" + n,
+        "email": f"12345{n}@QQ.COM",
+    }
+    uid = a.post("/api/manage/people", json=ok_payload).json()
+    assert b.post("/api/login", json={"username": "u_ok_" + n, "password": "123"}).status_code == 200
+    people = a.get("/api/workspace").json()["people"]
+    row = next(p for p in people if p["id"] == uid)
+    assert row["email"] == f"12345{n}@qq.com"

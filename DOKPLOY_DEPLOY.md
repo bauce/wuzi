@@ -37,7 +37,7 @@ FLUSH PRIVILEGES;
    ```bash
    mysql -h <外部MySQL地址> -P 3306 -u jq_app -p jq_stock < sql/01_init_schema.sql
    ```
-   - 会创建全部 12 张业务表及 `alembic_version`（版本标记为 `20c5b47d9012`）。
+   - 会创建全部 14 张业务表及 `alembic_version`（版本标记为 `b4c8d19e5f02`）。
    - 自动初始化：`默认分类` 根节点、`供应商`/`物业`/`酒店管理` 顶层部门、默认管理员 `admin`（初始密码 `Admin@2026!JQ`）。
 
 2. **导入酒店物资管理全类型测试数据**（可选，仅用于测试环境）：
@@ -51,7 +51,7 @@ FLUSH PRIVILEGES;
 不手动执行 SQL，直接保持 `jq_stock` 为空库，并在 Dokploy 环境变量中设置：
 - `AUTO_MIGRATE=true`
 - `ADMIN_USERNAME=admin`（或自定义用户名）
-- `ADMIN_PASSWORD=<至少12位强密码>`
+- `ADMIN_PASSWORD=<建议设置强密码>`
 
 容器首次启动时会自动执行 `alembic upgrade head` 建表并创建初始管理员账号。
 
@@ -75,7 +75,7 @@ FLUSH PRIVILEGES;
 | `COOKIE_SECURE` | **建议必填** | `true` | **HTTPS 域名填 `true`；临时纯 HTTP 访问（如 `http://IP:8000`）务必填 `false`**，否则浏览器拒收会话 Cookie 导致无法登录 |
 | `AUTO_MIGRATE` | 选填 | `true` | 容器启动时是否自动运行 `alembic upgrade head`（导入过 `01_init_schema.sql` 时也会安全跳过） |
 | `ADMIN_USERNAME` | 选填 | — | 空库自动初始化管理员用户名；若已存在同名账号或已导入 `01_init_schema.sql` 则自动跳过 |
-| `ADMIN_PASSWORD` | 选填 | — | 初始管理员密码（**长度至少 12 位**）；建议首次部署完成后删除或留空 |
+| `ADMIN_PASSWORD` | 选填 | — | 初始管理员密码；建议首次部署完成后删除或留空 |
 | `PORT` | 选填 | `8000` | 容器内应用监听端口（需与 Dokploy 端口映射一致） |
 | `WORKERS` | 选填 | `2` | Uvicorn 工作进程数（一般 `2`~`4` 即可） |
 | `TZ` | 选填 | `Asia/Shanghai` | 时区设置（Dockerfile 已默认设为上海时间） |
@@ -164,6 +164,7 @@ WORKERS=2
 | `hotel_hr` | 赵敏 | 全单位（人事与授权专员） | 部门启停、人员新建/启停/重置密码、角色复制、授权日志审计 |
 | `hotel_inactive` | 李明（已离职） | `active=0` 停用账号 | 登录应直接拒绝（提示账号或密码错误） |
 | `hotel_unassigned` | 王强（未授权） | 在职但无任何授权 | 登录后仅看到空工作台、无库房数据 |
+| `hotel_supplier` | 陆远（鲜禾配送） | 鲜禾食品配送（供应商经办人） | 进入「送货交接」发起送货单、修改待更正单据 `SH-202612-002`、对 `SH-202612-003` 查看或供方手写签字 |
 
 > **典型数据验证点**：
 > - **清零库存**：`HT-004 独立包装浴帽` 在 `中心总仓 / 默认库位` 已被领空（`qty = 0`），「库存总览」中自动隐藏该 0 库存行，但在「出入库管理 → 物资流水」中仍可追溯 `期初 +100` 与 `领用 -100`。
@@ -188,4 +189,4 @@ WORKERS=2
 - **Q3：容器日志报 `ZoneInfoNotFoundError: 'No time zone found with key Asia/Shanghai'`？**
   - 请使用本仓库最新的 [Dockerfile](Dockerfile) 重新构建镜像，其中已安装 `tzdata`。
 - **Q4：容器重启后报 `alembic` 表已存在错误？**
-  - 请确认使用 `sql/01_init_schema.sql` 初始化（它会自动写入 `alembic_version` 记录）；若是自建表结构但缺少 `alembic_version`，需核对当前版本并执行 `alembic stamp 20c5b47d9012`。
+  - 请确认使用 `sql/01_init_schema.sql` 初始化（它会自动写入 `alembic_version` 记录）；若是自建表结构但缺少 `alembic_version`，需核对当前版本并执行 `alembic stamp b4c8d19e5f02`。

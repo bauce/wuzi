@@ -1,3 +1,4 @@
+import re
 import secrets
 from typing import Annotated
 
@@ -46,10 +47,14 @@ class Grant(Form):
     shelf_id: int | None = None
 
 
+QQ_EMAIL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@qq\.com$")
+
+
 class Person(Record):
     username: Text
+    email: str = Field(default="", max_length=120)
     department_id: int | None = None
-    password: str | None = Field(default=None, min_length=12, max_length=256)
+    password: str | None = Field(default=None, min_length=1, max_length=256)
     assignments: list[Grant] | None = None
 
 
@@ -159,12 +164,22 @@ def person(db, u, f):
             .where(assignments.c.user_id == f.id)
         ):
             authority(u, g.actions, g.warehouse_id, g.shelf_id)
+    email = f.email.strip().lower()
+    check(
+        not email or bool(QQ_EMAIL_RE.match(email)),
+        "电子邮箱仅支持 QQ 邮箱（以 @qq.com 结尾）",
+        422,
+    )
     if not old:
         need(u, "person_add")
         check(f.password, "请设置初始密码", 422)
     else:
         check(old.username == f.username, "登录账号不允许修改", 422)
-        if old.name != f.name or old.department_id != f.department_id:
+        if (
+            old.name != f.name
+            or old.department_id != f.department_id
+            or (old.email or "") != email
+        ):
             need(u, "person_edit")
         if old.active != f.active:
             need(u, "status")
@@ -177,6 +192,7 @@ def person(db, u, f):
             409,
         )
     values = f.model_dump(exclude={"id", "password", "assignments"})
+    values["email"] = email
     if f.password:
         salt = secrets.token_hex(16)
         values["password"] = salt + ":" + derive(f.password, salt)

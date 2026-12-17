@@ -21,8 +21,8 @@ def derive(password, salt):
 
 
 def create_user(username, password, role):
-    if role not in ("admin", "viewer") or len(password) < 12 or not username.strip():
-        raise ValueError("使用 admin 或 viewer 角色，密码至少 12 位")
+    if role not in ("admin", "viewer") or not password or not username.strip():
+        raise ValueError("使用 admin 或 viewer 角色，且账号和密码不能为空")
     salt = secrets.token_hex(16)
     with engine.begin() as db:
         db.execute(
@@ -40,8 +40,6 @@ def ensure_admin_from_env():
     password = os.getenv("ADMIN_PASSWORD", "")
     if not username or not password:
         return False
-    if len(password) < 12:
-        raise ValueError("ADMIN_PASSWORD 长度至少 12 位")
     with engine.begin() as db:
         if db.scalar(select(users.c.id).where(users.c.username == username)):
             print(f"管理员账号 {username} 已存在，跳过创建")

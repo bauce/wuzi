@@ -1,6 +1,6 @@
 -- =============================================================================
 -- JQ 物资库存管理系统 - 生产初始化建表与基础数据脚本 (MySQL 8.0 / 8.4)
--- 对应 Alembic 迁移版本：20c5b47d9012 (head)
+-- 对应 Alembic 迁移版本：b4c8d19e5f02 (head)
 --
 -- 使用方式：
 -- 1. 如需新建数据库与账号，可先由管理员执行下方注释语句（按需修改密码）：
@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS users (
     password VARCHAR(200) NOT NULL,
     role VARCHAR(80) NOT NULL,
     name VARCHAR(80) NULL,
+    email VARCHAR(120) NOT NULL DEFAULT '',
     department_id BIGINT NULL,
     active TINYINT(1) NOT NULL DEFAULT 1,
     PRIMARY KEY (id),
@@ -214,12 +215,78 @@ CREATE TABLE IF NOT EXISTS opening_entries (
         REFERENCES shelves (warehouse_id, name) ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 14. 供应商送货单表（支持送货、核验、退回更正与双方手写签字）
+CREATE TABLE IF NOT EXISTS deliveries (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    document VARCHAR(80) NOT NULL,
+    supplier_dept_id BIGINT NULL,
+    supplier_name VARCHAR(80) NOT NULL,
+    supplier_user_id BIGINT NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT '待验收',
+    version BIGINT NOT NULL DEFAULT 1,
+    delivered_at DATETIME NOT NULL,
+    note VARCHAR(300) NOT NULL DEFAULT '',
+    reject_reason VARCHAR(300) NOT NULL DEFAULT '',
+    inspector_id BIGINT NULL,
+    inspected_at DATETIME NULL,
+    supplier_sign_user_id BIGINT NULL,
+    supplier_sign_name VARCHAR(80) NULL,
+    supplier_signature TEXT NULL,
+    supplier_signed_at DATETIME NULL,
+    supplier_sign_version BIGINT NULL,
+    keeper_sign_user_id BIGINT NULL,
+    keeper_sign_name VARCHAR(80) NULL,
+    keeper_signature TEXT NULL,
+    keeper_signed_at DATETIME NULL,
+    keeper_sign_version BIGINT NULL,
+    posted_at DATETIME NULL,
+    created DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY document (document),
+    KEY ix_deliveries_status (status),
+    KEY ix_deliveries_time (delivered_at),
+    KEY supplier_dept_id (supplier_dept_id),
+    KEY supplier_user_id (supplier_user_id),
+    KEY inspector_id (inspector_id),
+    KEY supplier_sign_user_id (supplier_sign_user_id),
+    KEY keeper_sign_user_id (keeper_sign_user_id),
+    CONSTRAINT deliveries_ibfk_1 FOREIGN KEY (inspector_id) REFERENCES users (id),
+    CONSTRAINT deliveries_ibfk_2 FOREIGN KEY (keeper_sign_user_id) REFERENCES users (id),
+    CONSTRAINT deliveries_ibfk_3 FOREIGN KEY (supplier_dept_id) REFERENCES departments (id),
+    CONSTRAINT deliveries_ibfk_4 FOREIGN KEY (supplier_sign_user_id) REFERENCES users (id),
+    CONSTRAINT deliveries_ibfk_5 FOREIGN KEY (supplier_user_id) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 15. 供应商送货明细行表
+CREATE TABLE IF NOT EXISTS delivery_lines (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    delivery_id BIGINT NOT NULL,
+    item_id BIGINT NOT NULL,
+    qty DECIMAL(18, 4) NOT NULL,
+    accepted_qty DECIMAL(18, 4) NULL,
+    cost DECIMAL(18, 6) NOT NULL,
+    batch VARCHAR(80) NOT NULL DEFAULT '',
+    expiry DATE NULL,
+    warehouse_id BIGINT NULL,
+    shelf_id BIGINT NULL,
+    remark VARCHAR(200) NOT NULL DEFAULT '',
+    PRIMARY KEY (id),
+    KEY delivery_id (delivery_id),
+    KEY item_id (item_id),
+    KEY warehouse_id (warehouse_id),
+    KEY shelf_id (shelf_id),
+    CONSTRAINT delivery_lines_ibfk_1 FOREIGN KEY (delivery_id) REFERENCES deliveries (id) ON DELETE CASCADE,
+    CONSTRAINT delivery_lines_ibfk_2 FOREIGN KEY (item_id) REFERENCES items (id),
+    CONSTRAINT delivery_lines_ibfk_3 FOREIGN KEY (shelf_id) REFERENCES shelves (id),
+    CONSTRAINT delivery_lines_ibfk_4 FOREIGN KEY (warehouse_id) REFERENCES warehouses (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 -- =============================================================================
 -- 基础必选数据（幂等写入）
 -- =============================================================================
 
 -- 标记当前迁移版本为 head
-INSERT IGNORE INTO alembic_version (version_num) VALUES ('20c5b47d9012');
+INSERT IGNORE INTO alembic_version (version_num) VALUES ('b4c8d19e5f02');
 
 -- 物资分类唯一共享根节点
 INSERT IGNORE INTO categories (name, parent_id, path)

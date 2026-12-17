@@ -21,6 +21,7 @@ GLOBAL = {
     "role_edit": "维护角色",
     "grant": "分配角色与范围",
     "audit": "查看授权日志",
+    "deliver": "供应商送货与签字",
 }
 SCOPED = {
     "warehouse": "查看库房与货架",
@@ -138,6 +139,7 @@ def read(db, user):
                 users.c.id,
                 users.c.name,
                 users.c.username,
+                users.c.email,
                 users.c.role,
                 users.c.department_id,
                 users.c.active,

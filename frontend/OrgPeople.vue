@@ -180,6 +180,7 @@ const filteredPeople = computed(() => {
     return [
       u.name || u.username,
       u.username,
+      u.email || "",
       personDeptName(u),
       personScopeText(u),
       u.active ? "启用" : "停用",
@@ -270,9 +271,10 @@ function openPerson(r?: Row, readonly = false) {
       : null;
   const row = r
     ? JSON.parse(JSON.stringify(r))
-    : { name: "", active: true, department_id: defaultDeptId };
+    : { name: "", email: "", active: true, department_id: defaultDeptId };
   delete row.role;
   row.name ||= row.username || "";
+  row.email ||= "";
   row.department_id ??= null;
   if (props.can("grant")) {
     row.assignments = r ? grants(r.id) : [];
@@ -302,6 +304,11 @@ async function savePerson() {
   try {
     const body = { ...personForm.value };
     if (!body.password) delete body.password;
+    const mail = String(body.email || "").trim().toLowerCase();
+    if (mail && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@qq\.com$/.test(mail)) {
+      throw Error("电子邮箱仅支持 QQ 邮箱（以 @qq.com 结尾）");
+    }
+    body.email = mail;
     if (
       list("people").find((p) => p.id === body.id)?.role === "viewer" &&
       !body.assignments?.length
@@ -450,7 +457,7 @@ const treeProps = computed(() => ({
           <input
             type="search"
             aria-label="搜索人员"
-            :placeholder="hasPeople ? '搜索姓名、账号、角色或范围' : '搜索部门名称'"
+            :placeholder="hasPeople ? '搜索姓名、账号、QQ邮箱或范围' : '搜索部门名称'"
             v-model="personQuery"
             @input="page = 1"
           />
@@ -476,6 +483,7 @@ const treeProps = computed(() => ({
             <tr>
               <th scope="col">姓名</th>
               <th scope="col">账号</th>
+              <th scope="col">电子邮箱</th>
               <th scope="col">所属部门</th>
               <th scope="col">角色与范围</th>
               <th scope="col">状态</th>
@@ -489,6 +497,7 @@ const treeProps = computed(() => ({
             >
               <td>{{ r.name || r.username }}</td>
               <td>{{ r.username }}</td>
+              <td>{{ r.email || "—" }}</td>
               <td>{{ personDeptName(r) }}</td>
               <td :class="{ wrap: personScopeText(r).length > 18 }">
                 {{ personScopeText(r) }}
@@ -676,13 +685,26 @@ const treeProps = computed(() => ({
               type="password"
               autocomplete="new-password"
               :required="!personForm.id"
-              minlength="12"
               maxlength="256"
-              placeholder="至少 12 位"
+              placeholder="请输入密码"
               v-model="personForm.password"
             />
           </label>
         </div>
+        <label>
+          电子邮箱（仅 QQ 邮箱，方便微信推送）
+          <input
+            type="email"
+            autocomplete="email"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            maxlength="120"
+            placeholder="例如：12345678@qq.com（选填）"
+            :disabled="personForm.id && !can('person_edit')"
+            v-model="personForm.email"
+          />
+        </label>
         <label>
           <input
             type="checkbox"

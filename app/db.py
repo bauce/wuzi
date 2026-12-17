@@ -17,6 +17,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Table,
+    Text,
     UniqueConstraint,
     create_engine,
     func,
@@ -106,6 +107,7 @@ users = table(
     field("password", 200),
     field("role"),
     Column("name", String(80)),
+    Column("email", String(120), nullable=False, server_default=""),
     ref("department_id", "departments", True),
     active(),
 )
@@ -196,3 +198,52 @@ entries = table(
 )
 
 Index("ix_journal_time", entries.c.occurred)
+
+deliveries = table(
+    "deliveries",
+    field("document", unique=True),
+    ref("supplier_dept_id", "departments", True),
+    field("supplier_name"),
+    ref("supplier_user_id", "users"),
+    Column("status", String(24), nullable=False, server_default="待验收"),
+    Column("version", BigInteger, nullable=False, server_default="1"),
+    Column("delivered_at", DateTime, nullable=False),
+    Column("note", String(300), nullable=False, server_default=""),
+    Column("reject_reason", String(300), nullable=False, server_default=""),
+    ref("inspector_id", "users", True),
+    Column("inspected_at", DateTime),
+    ref("supplier_sign_user_id", "users", True),
+    Column("supplier_sign_name", String(80)),
+    Column("supplier_signature", Text),
+    Column("supplier_signed_at", DateTime),
+    Column("supplier_sign_version", BigInteger),
+    ref("keeper_sign_user_id", "users", True),
+    Column("keeper_sign_name", String(80)),
+    Column("keeper_signature", Text),
+    Column("keeper_signed_at", DateTime),
+    Column("keeper_sign_version", BigInteger),
+    Column("posted_at", DateTime),
+    Column("created", DateTime, nullable=False, server_default=func.now()),
+)
+
+delivery_lines = table(
+    "delivery_lines",
+    Column(
+        "delivery_id",
+        BigInteger,
+        ForeignKey("deliveries.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    ref("item_id", "items"),
+    Column("qty", Numeric(18, 4), nullable=False),
+    Column("accepted_qty", Numeric(18, 4)),
+    Column("cost", Numeric(18, 6), nullable=False),
+    Column("batch", String(80), nullable=False, server_default=""),
+    Column("expiry", Date),
+    ref("warehouse_id", "warehouses", True),
+    ref("shelf_id", "shelves", True),
+    Column("remark", String(200), nullable=False, server_default=""),
+)
+
+Index("ix_deliveries_status", deliveries.c.status)
+Index("ix_deliveries_time", deliveries.c.delivered_at)

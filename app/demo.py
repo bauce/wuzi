@@ -1,7 +1,7 @@
 """Load isolated, identifiable hotel examples only into the local development DB."""
 
 import secrets
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
@@ -13,6 +13,8 @@ from .db import (
     audit,
     balances,
     categories,
+    deliveries,
+    delivery_lines,
     departments,
     engine,
     entries,
@@ -24,12 +26,230 @@ from .db import (
 )
 from .security import derive
 
+SAMPLE_SIG = (
+    "data:image/png;base64,"
+    "iVBORw0KGgoAAAANSUhEUgAAAKAAAAAwCAYAAACWqXFuAAABC0lEQVR42u3bQQ6DIBAFUG/QS3XZ+1+n3Tcm"
+    "TQWcYea9xL18vwQwHgcAAAAAAABQ1eP1fH9fUiGsfApIaPkUkPACKuHvfGS2OFyZjF1admHT0THA2cVTxoEd"
+    "b6fgZpVHEScet3QJbGVRFHHguKVDUHcVw8z4x8zXoYRRBWhdxCsDrRhMhgferoQjA6wUSrYHXb6EMwZVKZTs"
+    "YylVxJkDqRDKLve/fQkjjhSUr/5yIUVJdlw87zxzb1PCOwtxx+eqlS+MjdOmxYsq4sh4bKAavR3ZytjhDNMN"
+    "JShxl2zOxuVmki41fPQndJevfIStfc1+pFovSoqyR1Hgl1JyrwkhpIQSQQEBAAAAABL5AGMtyn49hSrEAAAAAElFTkSuQmCC"
+)
+
+
+def seed_deliveries_and_emails(db):
+    demo_emails = {
+        "hotel_store": "10086001@qq.com",
+        "hotel_linen": "10086002@qq.com",
+        "hotel_chef": "10086003@qq.com",
+        "hotel_repair": "10086004@qq.com",
+        "hotel_finance": "10086005@qq.com",
+        "hotel_front": "10086006@qq.com",
+        "hotel_catalog": "10086007@qq.com",
+    }
+    for uname, mail in demo_emails.items():
+        u = db.execute(select(users).where(users.c.username == uname)).first()
+        if u and not u.email:
+            db.execute(users.update().where(users.c.id == u.id).values(email=mail))
+
+    sup_user = db.execute(
+        select(users).where(users.c.username == "hotel_supplier")
+    ).first()
+    if not sup_user:
+        sup_role_id = db.scalar(
+            select(roles.c.id).where(roles.c.name == "示例 · 供应商经办人")
+        )
+        if not sup_role_id:
+            sup_role_id = db.execute(
+                roles.insert().values(
+                    name="示例 · 供应商经办人",
+                    actions=["catalog", "deliver"],
+                )
+            ).lastrowid
+        sup_dept_id = db.scalar(
+            select(departments.c.id).where(departments.c.name == "示例 · 食品配送")
+        )
+        pw = secrets.token_urlsafe(15)
+        salt = secrets.token_hex(16)
+        sup_uid = db.execute(
+            users.insert().values(
+                name="示例 · 陆远",
+                username="hotel_supplier",
+                email="10086009@qq.com",
+                department_id=sup_dept_id,
+                role="member",
+                password=salt + ":" + derive(pw, salt),
+            )
+        ).lastrowid
+        db.execute(
+            assignments.insert().values(
+                user_id=sup_uid,
+                role_id=sup_role_id,
+                warehouse_id=None,
+                shelf_id=None,
+            )
+        )
+        file = Path(".local/宾馆演示账号.txt")
+        line = f"陆远（供应商）   hotel_supplier   {pw}"
+        if file.exists():
+            with file.open("a") as out:
+                out.write("\n" + line)
+        else:
+            with file.open("x") as out:
+                file.chmod(0o600)
+                out.write("仅限本地试用 · 姓名 / 登录账号 / 密码\n" + line)
+        sup_user = db.execute(
+            select(users).where(users.c.id == sup_uid)
+        ).first()
+        print("已新增供应商演示账号 hotel_supplier（密码见 .local/宾馆演示账号.txt）")
+
+    if db.scalar(select(deliveries.c.id).where(deliveries.c.document == "HOTEL-SH-001")):
+        return
+
+    items_by_code = {r.code: r for r in db.execute(select(items))}
+    wh_fb = db.scalar(select(warehouses.c.id).where(warehouses.c.name == "示例 · 餐饮仓"))
+    chef_id = db.scalar(select(users.c.id).where(users.c.username == "hotel_chef"))
+    if not (wh_fb and chef_id and {"HOTEL-015", "HOTEL-017", "HOTEL-018", "HOTEL-019"} <= items_by_code.keys()):
+        return
+
+    c01_id = db.scalar(
+        select(shelves.c.id).where(
+            shelves.c.warehouse_id == wh_fb, shelves.c.name == "C01 早餐食品"
+        )
+    )
+    c02_id = db.scalar(
+        select(shelves.c.id).where(
+            shelves.c.warehouse_id == wh_fb, shelves.c.name == "C02 酒水饮料"
+        )
+    )
+    now_dt = datetime.now().replace(microsecond=0)
+    sup_dept_id = sup_user.department_id
+
+    # 1. 待验收送货单
+    d1 = db.execute(
+        deliveries.insert().values(
+            document="HOTEL-SH-001",
+            supplier_dept_id=sup_dept_id,
+            supplier_name="示例 · 食品配送",
+            supplier_user_id=sup_user.id,
+            status="待验收",
+            version=1,
+            delivered_at=now_dt - timedelta(hours=2),
+            note="早餐鲜奶与矿泉水补货，请冷链查收",
+        )
+    ).lastrowid
+    db.execute(
+        delivery_lines.insert(),
+        [
+            {
+                "delivery_id": d1,
+                "item_id": items_by_code["HOTEL-015"].id,
+                "qty": Decimal("120"),
+                "accepted_qty": Decimal("120"),
+                "cost": Decimal("3.15"),
+                "batch": "HOTEL-SUP-MILK",
+                "expiry": date.today() + timedelta(days=20),
+                "remark": "冷链 4℃ 配送",
+            },
+            {
+                "delivery_id": d1,
+                "item_id": items_by_code["HOTEL-018"].id,
+                "qty": Decimal("240"),
+                "accepted_qty": Decimal("240"),
+                "cost": Decimal("1.08"),
+                "batch": "HOTEL-SUP-WTR",
+                "expiry": date.today() + timedelta(days=240),
+                "remark": "",
+            },
+        ],
+    )
+
+    # 2. 待更正送货单
+    d2 = db.execute(
+        deliveries.insert().values(
+            document="HOTEL-SH-002",
+            supplier_dept_id=sup_dept_id,
+            supplier_name="示例 · 食品配送",
+            supplier_user_id=sup_user.id,
+            status="待更正",
+            version=1,
+            delivered_at=now_dt - timedelta(days=1),
+            note="1L 橙汁配送",
+            reject_reason="实到 46 瓶（2 瓶压损渗漏），请供应商更正为 46 瓶后复验",
+            inspector_id=chef_id,
+            inspected_at=now_dt - timedelta(hours=18),
+        )
+    ).lastrowid
+    db.execute(
+        delivery_lines.insert().values(
+            delivery_id=d2,
+            item_id=items_by_code["HOTEL-019"].id,
+            qty=Decimal("48"),
+            accepted_qty=Decimal("46"),
+            cost=Decimal("12.20"),
+            batch="HOTEL-SUP-JUC",
+            expiry=date.today() + timedelta(days=40),
+            remark="2 瓶渗漏拒收",
+        )
+    )
+
+    # 3. 待签字送货单（供方已签字，待库管签字自动入库）
+    d3 = db.execute(
+        deliveries.insert().values(
+            document="HOTEL-SH-003",
+            supplier_dept_id=sup_dept_id,
+            supplier_name="示例 · 食品配送",
+            supplier_user_id=sup_user.id,
+            status="待签字",
+            version=1,
+            delivered_at=now_dt - timedelta(hours=5),
+            note="宴会黄油与矿泉水急送",
+            inspector_id=chef_id,
+            inspected_at=now_dt - timedelta(hours=4),
+            supplier_sign_user_id=sup_user.id,
+            supplier_sign_name=sup_user.name or sup_user.username,
+            supplier_signature=SAMPLE_SIG,
+            supplier_signed_at=now_dt - timedelta(hours=3),
+            supplier_sign_version=1,
+        )
+    ).lastrowid
+    db.execute(
+        delivery_lines.insert(),
+        [
+            {
+                "delivery_id": d3,
+                "item_id": items_by_code["HOTEL-017"].id,
+                "qty": Decimal("100"),
+                "accepted_qty": Decimal("100"),
+                "cost": Decimal("0.92"),
+                "batch": "HOTEL-SUP-BTR",
+                "expiry": date.today() + timedelta(days=12),
+                "warehouse_id": wh_fb,
+                "shelf_id": c01_id,
+                "remark": "验收合格",
+            },
+            {
+                "delivery_id": d3,
+                "item_id": items_by_code["HOTEL-018"].id,
+                "qty": Decimal("120"),
+                "accepted_qty": Decimal("120"),
+                "cost": Decimal("1.08"),
+                "batch": "HOTEL-SUP-WTR2",
+                "expiry": date.today() + timedelta(days=250),
+                "warehouse_id": wh_fb,
+                "shelf_id": c02_id,
+                "remark": "验收合格",
+            },
+        ],
+    )
+    print("已补充酒店送货交接测试数据（HOTEL-SH-001 ~ 003）")
+
 
 def seed(db):
     if engine.url.database != "jq_stock" or not engine.url.query.get("unix_socket"):
         raise RuntimeError("仅允许在本地开发库执行")
     if db.scalar(select(items.c.id).where(items.c.code == "HOTEL-001")):
-        print("酒店样例已存在，未重复导入")
+        print("酒店样例已存在，检查补充送货与邮箱数据...")
+        seed_deliveries_and_emails(db)
         return
 
     def add(table, **values):
@@ -196,6 +416,7 @@ def seed(db):
     with file.open("x") as out:
         file.chmod(0o600)
         out.write("仅限本地试用 · 姓名 / 登录账号 / 密码\n" + "\n".join(accounts))
+    seed_deliveries_and_emails(db)
 
 
 if __name__ == "__main__":

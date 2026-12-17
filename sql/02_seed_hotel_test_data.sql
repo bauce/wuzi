@@ -94,6 +94,7 @@ SET @dept_storage = (SELECT id FROM departments WHERE name = '仓储部');
 SET @dept_repair = (SELECT id FROM departments WHERE name = '工程维修部');
 SET @dept_cleaning = (SELECT id FROM departments WHERE name = '保洁绿化部');
 SET @dept_security = (SELECT id FROM departments WHERE name = '安保部');
+SET @dept_sup_fresh = (SELECT id FROM departments WHERE name = '鲜禾食品配送');
 
 -- -----------------------------------------------------------------------------
 -- 2. 角色权限（严格匹配后端 DEPENDENCIES 与 GLOBAL/SCOPED 约束）
@@ -143,6 +144,11 @@ INSERT INTO roles (name, actions, active) VALUES
         '旧版临时盘点员',
         JSON_ARRAY('warehouse', 'balances', 'count'),
         0
+    ),
+    (
+        '供应商经办人',
+        JSON_ARRAY('catalog', 'deliver'),
+        1
     );
 
 SET @role_chief_wh = (SELECT id FROM roles WHERE name = '总仓管理员');
@@ -153,6 +159,7 @@ SET @role_catalog = (SELECT id FROM roles WHERE name = '物资档案管理员');
 SET @role_leader = (SELECT id FROM roles WHERE name = '部门领班');
 SET @role_staff = (SELECT id FROM roles WHERE name = '普通员工');
 SET @role_hr = (SELECT id FROM roles WHERE name = '人事与授权专员');
+SET @role_supplier = (SELECT id FROM roles WHERE name = '供应商经办人');
 
 -- -----------------------------------------------------------------------------
 -- 3. 酒店库房与货架（5 个库房 / 23 个货架，含停用空货架）
@@ -201,18 +208,19 @@ SET @sh_clean_e01 = (SELECT id FROM shelves WHERE warehouse_id = @wh_clean AND n
 -- -----------------------------------------------------------------------------
 -- 4. 测试人员与授权分配（11 个测试账号，密码均为 HotelDemo@2026）
 -- -----------------------------------------------------------------------------
-INSERT INTO users (username, password, role, name, department_id, active) VALUES
-    ('hotel_viewer', '4f1c173f0c7da2f19f8b48ae58674dfd:0a4492c02d42904a39eaab44b7aa4a64b3a79cb08b989fb1bce755186d3256e88eba880e992128f08a7ac1bcd8f0da8e9c379b01a7bf20488d94aabaebc2a4e2', 'viewer', '周见（全库只读）', @dept_finance, 1),
-    ('hotel_store', '31eedb2963f73681a535ce18e886c376:84a9a0e907f0d879c283fa340cee6a32b3f4c4584565a92a8dcc68eb05c6e120449ad66b93755ec0af7895a9079b223363f41073a4e347058c31602e82db9895', 'member', '林晓', @dept_storage, 1),
-    ('hotel_linen', 'f4baf627fa1fe42b8d78fe30f47e38dd:5b28fc563ee62fc718ebf0ade0749fcc55ca19f4d59f854a4ab47e80a9eb723eca442b57fe8eb04854a79ebae41935b3f7cdb98ad7ae606a4eb0c529934a5a7b', 'member', '陈晨', @dept_linen, 1),
-    ('hotel_chef', '5539c0880cf1d32d2854bf26c994f096:b9cbb5de3034f7428f876d67b1bddde1d813f051b31f9ed3eb9b3fc40130c7afa6d3aa200df69921d3aeadeb36883238ba0c14c7f4967fbedd15b13fac49802b', 'member', '方宁', @dept_chinese_fb, 1),
-    ('hotel_repair', '85419f7d49cd8815cd87e371b186b568:8e701ab9fbe908febca73899722deba2e41a52b0087b1b88726c6727b7e6a5690975624dd18746ebc1ae34aeaa9add7a26410c5b70918f03bdca63b4de9deba2', 'member', '周岩', @dept_repair, 1),
-    ('hotel_finance', '7df7c5975e9ffd4bc37052dc93c67a1a:f7c1a2e8c3ea3f7df8fb3ef34ceea4db12e4fce514b3a35eeeaa201a51db0813b671ab0e4df18b1edacb4cd711b9c9880c5c889a3ceeed4f2ed1400c4aded975', 'member', '吴静', @dept_finance, 1),
-    ('hotel_catalog', 'a48d544f2a66304d7f09dedf0ab34580:7cd2c04f25968609dd52280598cab917580536710cf013073de42c147e277d65d2bf2f1ccdcf4db654975b16004f7b652364d3e0769f5f35f8b758ae07516cf2', 'member', '张悦', @dept_purchase, 1),
-    ('hotel_front', 'e5386738b88856020a9a522bbc6a8988:a8a35116849b77a23b1a55ae8d3260800858e0f306a198ffb583fdb14f690ac0006c7ec15d374a1019e4777e34fc94992fdcc1b6a7ff752e8c1e9b5b2bdd26db', 'member', '沈月', @dept_front, 1),
-    ('hotel_hr', '59370b1b72be419cc8834c15d0048442:ab1442bc3cb69c2277f226decdb1d9daeb1ff5cc5847ffb4c26230e5e7a5eba72f74ad7b1f017ea722998c40434b265a895c7c4c207a9d43a8a0362c26929352', 'member', '赵敏', @dept_hotel, 1),
-    ('hotel_inactive', '53044c7353ac71428e0b11fc1b5261d1:40ef6e9b5328ce60ae50109b96a5088a844850f799ba1e8665545a43eeaf7373e2e33f1016cf780f3dc1ee455353c74a9165ee4ddc815e9b2328f3130dc97860', 'member', '李明（已离职）', @dept_cleaning, 0),
-    ('hotel_unassigned', 'c67676ae5d25b8ee58d528ee89f81bf7:2c52fca9c457fef71a269bc28c398a793d02e46db6642b904cdd7f215fba9b5410ff0b74363a101801a8f5f7cc4904943cf275dd2bdc7810fd8e53987d8d1cc9', 'member', '王强（未授权）', @dept_security, 1);
+INSERT INTO users (username, password, role, name, email, department_id, active) VALUES
+    ('hotel_viewer', '4f1c173f0c7da2f19f8b48ae58674dfd:0a4492c02d42904a39eaab44b7aa4a64b3a79cb08b989fb1bce755186d3256e88eba880e992128f08a7ac1bcd8f0da8e9c379b01a7bf20488d94aabaebc2a4e2', 'viewer', '周见（全库只读）', '10086011@qq.com', @dept_finance, 1),
+    ('hotel_store', '31eedb2963f73681a535ce18e886c376:84a9a0e907f0d879c283fa340cee6a32b3f4c4584565a92a8dcc68eb05c6e120449ad66b93755ec0af7895a9079b223363f41073a4e347058c31602e82db9895', 'member', '林晓', '10086001@qq.com', @dept_storage, 1),
+    ('hotel_linen', 'f4baf627fa1fe42b8d78fe30f47e38dd:5b28fc563ee62fc718ebf0ade0749fcc55ca19f4d59f854a4ab47e80a9eb723eca442b57fe8eb04854a79ebae41935b3f7cdb98ad7ae606a4eb0c529934a5a7b', 'member', '陈晨', '10086002@qq.com', @dept_linen, 1),
+    ('hotel_chef', '5539c0880cf1d32d2854bf26c994f096:b9cbb5de3034f7428f876d67b1bddde1d813f051b31f9ed3eb9b3fc40130c7afa6d3aa200df69921d3aeadeb36883238ba0c14c7f4967fbedd15b13fac49802b', 'member', '方宁', '10086003@qq.com', @dept_chinese_fb, 1),
+    ('hotel_repair', '85419f7d49cd8815cd87e371b186b568:8e701ab9fbe908febca73899722deba2e41a52b0087b1b88726c6727b7e6a5690975624dd18746ebc1ae34aeaa9add7a26410c5b70918f03bdca63b4de9deba2', 'member', '周岩', '10086004@qq.com', @dept_repair, 1),
+    ('hotel_finance', '7df7c5975e9ffd4bc37052dc93c67a1a:f7c1a2e8c3ea3f7df8fb3ef34ceea4db12e4fce514b3a35eeeaa201a51db0813b671ab0e4df18b1edacb4cd711b9c9880c5c889a3ceeed4f2ed1400c4aded975', 'member', '吴静', '10086005@qq.com', @dept_finance, 1),
+    ('hotel_catalog', 'a48d544f2a66304d7f09dedf0ab34580:7cd2c04f25968609dd52280598cab917580536710cf013073de42c147e277d65d2bf2f1ccdcf4db654975b16004f7b652364d3e0769f5f35f8b758ae07516cf2', 'member', '张悦', '10086007@qq.com', @dept_purchase, 1),
+    ('hotel_front', 'e5386738b88856020a9a522bbc6a8988:a8a35116849b77a23b1a55ae8d3260800858e0f306a198ffb583fdb14f690ac0006c7ec15d374a1019e4777e34fc94992fdcc1b6a7ff752e8c1e9b5b2bdd26db', 'member', '沈月', '10086006@qq.com', @dept_front, 1),
+    ('hotel_hr', '59370b1b72be419cc8834c15d0048442:ab1442bc3cb69c2277f226decdb1d9daeb1ff5cc5847ffb4c26230e5e7a5eba72f74ad7b1f017ea722998c40434b265a895c7c4c207a9d43a8a0362c26929352', 'member', '赵敏', '10086008@qq.com', @dept_hotel, 1),
+    ('hotel_inactive', '53044c7353ac71428e0b11fc1b5261d1:40ef6e9b5328ce60ae50109b96a5088a844850f799ba1e8665545a43eeaf7373e2e33f1016cf780f3dc1ee455353c74a9165ee4ddc815e9b2328f3130dc97860', 'member', '李明（已离职）', '', @dept_cleaning, 0),
+    ('hotel_unassigned', 'c67676ae5d25b8ee58d528ee89f81bf7:2c52fca9c457fef71a269bc28c398a793d02e46db6642b904cdd7f215fba9b5410ff0b74363a101801a8f5f7cc4904943cf275dd2bdc7810fd8e53987d8d1cc9', 'member', '王强（未授权）', '10086010@qq.com', @dept_security, 1),
+    ('hotel_supplier', '3b6dbe55cafed9ebd884f52d74bdc4e4:d8ead4a5d3c2f9544c47d204adaed624febb6d0f08383efaf17209fcd4a2f233b0391c4d73d6265c8b1ef008575ad2d2f2dec7308f884d7b0009c91e0c053138', 'member', '陆远（鲜禾配送）', '10086009@qq.com', @dept_sup_fresh, 1);
 
 SET @u_store = (SELECT id FROM users WHERE username = 'hotel_store');
 SET @u_linen = (SELECT id FROM users WHERE username = 'hotel_linen');
@@ -223,6 +231,7 @@ SET @u_catalog = (SELECT id FROM users WHERE username = 'hotel_catalog');
 SET @u_front = (SELECT id FROM users WHERE username = 'hotel_front');
 SET @u_hr = (SELECT id FROM users WHERE username = 'hotel_hr');
 SET @u_inactive = (SELECT id FROM users WHERE username = 'hotel_inactive');
+SET @u_supplier = (SELECT id FROM users WHERE username = 'hotel_supplier');
 
 INSERT INTO assignments (user_id, role_id, warehouse_id, shelf_id) VALUES
     -- 林晓：总仓有全部+金额权限，布草仓/餐饮仓为分仓操作员（无金额成本），支持跨仓调拨
@@ -247,7 +256,9 @@ INSERT INTO assignments (user_id, role_id, warehouse_id, shelf_id) VALUES
     -- 赵敏：全单位人事与授权管理
     (@u_hr, @role_hr, NULL, NULL),
     -- 李明（停用账号）：保留历史授权记录用于状态验证
-    (@u_inactive, @role_staff, @wh_clean, NULL);
+    (@u_inactive, @role_staff, @wh_clean, NULL),
+    -- 陆远：鲜禾食品配送供应商经办人（全单位目录查看+送货签字）
+    (@u_supplier, @role_supplier, NULL, NULL);
 
 -- -----------------------------------------------------------------------------
 -- 5. 三级物资分类树（6 大类 / 18 二级子类）
@@ -438,7 +449,44 @@ WHERE i.code LIKE 'HT-%'
 GROUP BY e.item_id, e.warehouse_id, e.location, e.batch, e.quality;
 
 -- -----------------------------------------------------------------------------
--- 9. 授权与系统管理审计日志（兼容前端授权日志页面格式）
+-- 9. 供应商送货单示例（待验收 / 待更正 / 待签字-供方已签）
+-- -----------------------------------------------------------------------------
+SET @sh_fb_c01 = (SELECT id FROM shelves WHERE warehouse_id = @wh_fb AND name = 'C01 冷藏保鲜库');
+SET @sh_fb_c04 = (SELECT id FROM shelves WHERE warehouse_id = @wh_fb AND name = 'C04 酒水饮料区');
+
+-- 9.1 待验收送货单（待方宁/林晓核验分仓）
+INSERT INTO deliveries (document, supplier_dept_id, supplier_name, supplier_user_id, status, version, delivered_at, note)
+VALUES ('SH-202612-001', @dept_sup_fresh, '鲜禾食品配送', @u_supplier, '待验收', 1, DATE_SUB(NOW(), INTERVAL 3 HOUR), '早餐鲜奶与饮用水补货，请冷链查收');
+SET @del_1 = LAST_INSERT_ID();
+INSERT INTO delivery_lines (delivery_id, item_id, qty, accepted_qty, cost, batch, expiry, remark) VALUES
+    (@del_1, (SELECT id FROM items WHERE code = 'HT-020'), 120.0000, 120.0000, 3.150000, 'LOT-SUP-MILK-01', DATE_ADD(CURDATE(), INTERVAL 22 DAY), '冷链车温控 4℃'),
+    (@del_1, (SELECT id FROM items WHERE code = 'HT-023'), 240.0000, 240.0000, 1.050000, 'LOT-SUP-WTR-01', DATE_ADD(CURDATE(), INTERVAL 280 DAY), '');
+
+-- 9.2 待更正送货单（库管验出短少退回，待供应商更正重提）
+INSERT INTO deliveries (document, supplier_dept_id, supplier_name, supplier_user_id, status, version, delivered_at, note, reject_reason, inspector_id, inspected_at)
+VALUES ('SH-202612-002', @dept_sup_fresh, '鲜禾食品配送', @u_supplier, '待更正', 1, DATE_SUB(NOW(), INTERVAL 1 DAY), '冷榨橙汁送货', '现场清点实到 46 盒（2 盒破损渗漏），请供应商更正为 46 盒后复验', @u_chef, DATE_SUB(NOW(), INTERVAL 20 HOUR));
+SET @del_2 = LAST_INSERT_ID();
+INSERT INTO delivery_lines (delivery_id, item_id, qty, accepted_qty, cost, batch, expiry, remark) VALUES
+    (@del_2, (SELECT id FROM items WHERE code = 'HT-024'), 48.0000, 46.0000, 12.200000, 'LOT-SUP-JUC-02', DATE_ADD(CURDATE(), INTERVAL 40 DAY), '2 盒外包装破损拒收');
+
+-- 9.3 待签字送货单（核验分仓完毕，供方已手写签字，待库管签字自动入账）
+INSERT INTO deliveries (
+    document, supplier_dept_id, supplier_name, supplier_user_id, status, version, delivered_at, note,
+    inspector_id, inspected_at,
+    supplier_sign_user_id, supplier_sign_name, supplier_signature, supplier_signed_at, supplier_sign_version
+)
+VALUES (
+    'SH-202612-003', @dept_sup_fresh, '鲜禾食品配送', @u_supplier, '待签字', 1, DATE_SUB(NOW(), INTERVAL 6 HOUR), '宴会黄油与矿泉水急送',
+    @u_chef, DATE_SUB(NOW(), INTERVAL 5 HOUR),
+    @u_supplier, '陆远（鲜禾配送）', 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAAAwCAYAAACWqXFuAAABC0lEQVR42u3bQQ6DIBAFUG/QS3XZ+1+n3TcmTQWcYea9xL18vwQwHgcAAAAAAABQ1eP1fH9fUiGsfApIaPkUkPACKuHvfGS2OFyZjF1admHT0THA2cVTxoEdb6fgZpVHEScet3QJbGVRFHHguKVDUHcVw8z4x8zXoYRRBWhdxCsDrRhMhgferoQjA6wUSrYHXb6EMwZVKZTsYylVxJkDqRDKLve/fQkjjhSUr/5yIUVJdlw87zxzb1PCOwtxx+eqlS+MjdOmxYsq4sh4bKAavR3ZytjhDNMNJShxl2zOxuVmki41fPQndJevfIStfc1+pFovSoqyR1Hgl1JyrwkhpIQSQQEBAAAAABL5AGMtyn49hSrEAAAAAElFTkSuQmCC', DATE_SUB(NOW(), INTERVAL 4 HOUR), 1
+);
+SET @del_3 = LAST_INSERT_ID();
+INSERT INTO delivery_lines (delivery_id, item_id, qty, accepted_qty, cost, batch, expiry, warehouse_id, shelf_id, remark) VALUES
+    (@del_3, (SELECT id FROM items WHERE code = 'HT-021'), 20.0000, 20.0000, 17.800000, 'LOT-SUP-BTR-03', DATE_ADD(CURDATE(), INTERVAL 85 DAY), @wh_fb, @sh_fb_c01, '复核合格'),
+    (@del_3, (SELECT id FROM items WHERE code = 'HT-023'), 120.0000, 120.0000, 1.050000, 'LOT-SUP-WTR-03', DATE_ADD(CURDATE(), INTERVAL 290 DAY), @wh_fb, @sh_fb_c04, '复核合格');
+
+-- -----------------------------------------------------------------------------
+-- 10. 授权与系统管理审计日志（兼容前端授权日志页面格式）
 -- -----------------------------------------------------------------------------
 INSERT INTO access_log (actor, action, target, detail, created) VALUES
     (@admin_id, 'departments.add', CAST(@dept_hotel AS CHAR), JSON_OBJECT('name', '云栖大酒店', 'parent_id', @dept_hotel_root, 'active', true), DATE_SUB(NOW(), INTERVAL 20 DAY)),
@@ -448,6 +496,7 @@ INSERT INTO access_log (actor, action, target, detail, created) VALUES
     (@admin_id, 'roles.add', CAST(@role_chief_wh AS CHAR), JSON_OBJECT('name', '总仓管理员', 'active', true), DATE_SUB(NOW(), INTERVAL 19 DAY)),
     (@admin_id, 'people.add', CAST(@u_store AS CHAR), JSON_OBJECT('name', '林晓', 'username', 'hotel_store', 'department_id', @dept_storage, 'active', true), DATE_SUB(NOW(), INTERVAL 19 DAY)),
     (@u_hr, 'people.edit', CAST(@u_inactive AS CHAR), JSON_OBJECT('name', '李明（已离职）', 'username', 'hotel_inactive', 'active', false), DATE_SUB(NOW(), INTERVAL 6 DAY)),
+    (@admin_id, 'deliveries.add', CAST(@del_1 AS CHAR), JSON_OBJECT('name', 'SH-202612-001', 'supplier', '鲜禾食品配送'), DATE_SUB(NOW(), INTERVAL 3 HOUR)),
     (@admin_id, 'demo.add', 'HOTEL_SEED', JSON_OBJECT('name', '云栖大酒店全类型测试数据初始化'), NOW());
 
 COMMIT;

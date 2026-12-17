@@ -2,10 +2,11 @@
 import { ref, computed, onMounted } from "vue";
 import { ElDialog, ElMessage, ElSelect, ElOption } from "element-plus";
 import {
-  User,
   Key,
   OfficeBuilding as Building,
   Document,
+  DocumentChecked,
+  Monitor,
   Box,
   Collection,
   OfficeBuilding,
@@ -27,6 +28,8 @@ import Warehouses from "./Warehouses.vue";
 import Management from "./Management.vue";
 import StockVisual from "./StockVisual.vue";
 import OrgPeople from "./OrgPeople.vue";
+import BigScreen from "./BigScreen.vue";
+import Deliveries from "./Deliveries.vue";
 type Row = Record<string, any>;
 const nav = [
   { key: "balances", title: "库存总览", icon: Box, action: "录入期初" },
@@ -48,6 +51,7 @@ const nav = [
   { key: "roles", title: "角色权限", icon: Key, action: "" },
   { key: "audit", title: "授权日志", icon: Document, action: "" },
   { key: "flows", title: "出入库管理", icon: Tickets, action: "" },
+  { key: "deliveries", title: "送货交接", icon: DocumentChecked, action: "" },
 ];
 const data = ref<Row>(),
   ready = ref(false),
@@ -61,6 +65,8 @@ const login = ref({ username: "", password: "" }),
   num = ref(1);
 const sh = ref<number>();
 const balanceView = ref<"visual" | "table">("visual");
+const bigScreen = ref(false);
+const stockDetail = ref<Row>();
 const can = (a: string, w?: number, s?: number) =>
   !!data.value?.user.grants.some(
     (g: Row) =>
@@ -71,17 +77,19 @@ const can = (a: string, w?: number, s?: number) =>
 const any = (a: string) =>
   !!data.value?.user.grants.some((g: Row) => g.actions.includes(a));
 const systemOpen = ref(false);
-const system = (k: string) => !["balances", "flows"].includes(k);
+const system = (k: string) => !["balances", "flows", "deliveries"].includes(k);
 const visible = (k: string) =>
   k === "flows"
     ? ["entries", "receive", "issue", "openings", "transfer_out"].some(any)
-    : k === "org"
-      ? any("people") || any("departments")
-      : ["items", "categories"].includes(k)
-        ? any("catalog")
-        : k === "warehouses"
-          ? any("warehouse") || can("warehouse_add")
-          : any(k);
+    : k === "deliveries"
+      ? can("deliver") || any("receive")
+      : k === "org"
+        ? any("people") || any("departments")
+        : ["items", "categories"].includes(k)
+          ? any("catalog")
+          : k === "warehouses"
+            ? any("warehouse") || can("warehouse_add")
+            : any(k);
 const managed = computed(() => ["roles", "audit"].includes(key.value));
 const admin = computed(() => data.value?.user.role === "admin");
 const writable = computed(() =>
@@ -206,6 +214,46 @@ function genOpeningBatch(itemId?: number) {
   const code = maps.value.items?.get(itemId)?.code || "";
   const tag = String(code).replace(/[^A-Za-z0-9]/g, "").slice(-4).toUpperCase();
   return tag ? `LOT-${day}-${tag}-${rand.slice(0, 3)}` : `LOT-${day}-${rand}`;
+}
+function openStockDetail(r: Row) {
+  const item = maps.value.items?.get(r.item_id) ?? r;
+  const whName = maps.value.warehouses?.get(r.warehouse_id)?.name || r.warehouse || "";
+  const catPath = maps.value.categories?.get(item.category_id)?.path || r.category || "";
+  const qtyNum = Number(r.qty);
+  const amtNum = r.amount !== undefined ? Number(r.amount) : undefined;
+  const avgCost =
+    amtNum !== undefined && qtyNum > 0
+      ? (amtNum / qtyNum).toFixed(4).replace(/\.?0+$/, "")
+      : undefined;
+  const logs = records("entries")
+    .filter(
+      (e) =>
+        e.item_id === r.item_id &&
+        e.warehouse_id === r.warehouse_id &&
+        e.location === r.location &&
+        (e.batch || "") === (r.batch || ""),
+    )
+    .slice(0, 30);
+  stockDetail.value = {
+    ...r,
+    code: item.code,
+    name: item.name,
+    brand: item.brand,
+    model: item.model,
+    spec: item.spec,
+    unit: item.unit,
+    warehouse: whName,
+    category: catPath,
+    avgCost,
+    logs,
+  };
+}
+async function silentReload() {
+  try {
+    data.value = await api("workspace");
+  } catch {
+    // Ignore transient polling errors
+  }
 }
 function onOpeningItemChange(itemId: number) {
   const item = maps.value.items?.get(itemId);
@@ -383,15 +431,29 @@ onMounted(() => run(load));
           >
         </div>
       </nav>
-      <button @click="run(leave)"><SwitchButton />退出登录</button>
     </aside>
     <main>
       <header>
-        <span
+        <span class="crumb"
           >{{ system(key) ? "系统管理" : "物资管理" }}　/　{{
             page.title
           }}</span
-        ><b>{{ data.user.username }} · {{ admin ? "管理员" : "成员" }}</b>
+        >
+        <div class="head-right">
+          <span class="user-chip"
+            >{{ data.user.name || data.user.username }} ·
+            {{ admin ? "管理员" : "成员" }}</span
+          >
+          <button
+            type="button"
+            class="logout-icon"
+            title="退出登录"
+            aria-label="退出登录"
+            @click="run(leave)"
+          >
+            <SwitchButton />
+          </button>
+        </div>
       </header>
       <section class="content">
         <div v-if="!visible(key)" class="empty">
@@ -404,6 +466,14 @@ onMounted(() => run(load));
           :api="api"
           @reload="run(load)"
           @opening="open"
+        />
+        <Deliveries
+          v-else-if="key === 'deliveries'"
+          :data="data"
+          :can="can"
+          :any="any"
+          :api="api"
+          @reload="run(load)"
         />
         <Warehouses
           v-else-if="key === 'warehouses'"
@@ -463,6 +533,14 @@ onMounted(() => run(load));
                 </button>
               </div>
               <button
+                v-if="key === 'balances'"
+                type="button"
+                class="screen-btn"
+                @click="bigScreen = true"
+              >
+                <Monitor />大屏显示
+              </button>
+              <button
                 v-if="page.action && (stock ? writable.length : can(key))"
                 type="button"
                 class="primary"
@@ -498,6 +576,7 @@ onMounted(() => run(load));
             :any="any"
             :columns="columns"
             @reload="run(load)"
+            @detail="openStockDetail"
           />
           <section v-else class="panel">
             <div class="tools">
@@ -562,7 +641,8 @@ onMounted(() => run(load));
                     <th scope="col" v-for="(title, k) in columns" :key="k">
                       {{ title }}
                     </th>
-                  <th v-if="key==='items'&&can('items')">操作</th></tr>
+                    <th v-if="key === 'balances' || (key === 'items' && can('items'))" scope="col">操作</th>
+                  </tr>
                 </thead>
                 <tbody>
                   <tr
@@ -578,7 +658,14 @@ onMounted(() => run(load));
                           : r[k] || "—"
                       }}
                     </td>
-                   <td v-if="key==='items'&&can('items')"><button style="color:#087969" @click="detail={...r}">编辑品牌型号</button></td>
+                    <td v-if="key === 'balances'" class="actions">
+                      <button type="button" @click="openStockDetail(r)">详情</button>
+                    </td>
+                    <td v-else-if="key === 'items' && can('items')">
+                      <button type="button" style="color: #0b7a6f" @click="detail = { ...r }">
+                        编辑品牌型号
+                      </button>
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -724,5 +811,91 @@ onMounted(() => run(load));
         </div>
       </form></ElDialog
     >
+    <ElDialog
+      :model-value="!!stockDetail"
+      title="库存批次详情与溯源流水"
+      width="min(820px,95vw)"
+      @close="stockDetail = undefined"
+    >
+      <div v-if="stockDetail" class="stock-detail">
+        <div class="detail-grid">
+          <div><span>物资名称</span><b>{{ stockDetail.name }} ({{ stockDetail.code }})</b></div>
+          <div><span>品牌 / 型号 / 规格</span><b>{{ [stockDetail.brand, stockDetail.model, stockDetail.spec].filter(Boolean).join(" · ") || "—" }}</b></div>
+          <div><span>所属分类</span><b>{{ stockDetail.category || "—" }}</b></div>
+          <div><span>库房 / 货架</span><b>{{ stockDetail.warehouse }} / {{ stockDetail.location }}</b></div>
+          <div><span>批号 / 到期日</span><b>{{ stockDetail.batch || "无批号" }} / {{ stockDetail.expiry || "非效期" }}</b></div>
+          <div><span>当前库存</span><b>{{ stockDetail.qty }} {{ stockDetail.unit }}（{{ stockDetail.quality }}）</b></div>
+          <div v-if="stockDetail.amount !== undefined"><span>库存金额</span><b>¥ {{ stockDetail.amount }}</b></div>
+          <div v-if="stockDetail.avgCost !== undefined && any('cost')"><span>参考均价</span><b>¥ {{ stockDetail.avgCost }} / {{ stockDetail.unit }}</b></div>
+        </div>
+        <h3 style="margin:16px 0 8px;font-size:15px;color:#143b39">关联批次流水（最近 {{ stockDetail.logs.length }} 条）</h3>
+        <div v-if="stockDetail.logs.length" class="scroll" style="max-height:38vh">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">时间</th>
+                <th scope="col">类型</th>
+                <th scope="col">单号</th>
+                <th scope="col">变动数量</th>
+                <th v-if="any('cost')" scope="col">单位成本</th>
+                <th v-if="any('amount')" scope="col">变动金额</th>
+                <th scope="col">经办人 / 领用人</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="e in stockDetail.logs" :key="e.id">
+                <td>{{ (e.occurred || e.created).replace("T", " ") }}</td>
+                <td>{{ e.kind }}</td>
+                <td>{{ e.document || "QC-" + e.id }}</td>
+                <td>{{ Number(e.qty) > 0 ? "+" : "" }}{{ e.qty }} {{ stockDetail.unit }}</td>
+                <td v-if="any('cost')">{{ e.cost ?? "—" }}</td>
+                <td v-if="any('amount')">{{ e.amount ?? "—" }}</td>
+                <td>{{ e.operator || e.username }}{{ e.recipient ? " → " + e.recipient : "" }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else>当前账号无流水权限或暂无历史记录</p>
+        <div class="end">
+          <button type="button" class="primary" @click="stockDetail = undefined">关闭</button>
+        </div>
+      </div>
+    </ElDialog>
+    <BigScreen
+      v-if="bigScreen"
+      :data="data"
+      :available="available"
+      :maps="maps"
+      :any="any"
+      :money="money"
+      @close="bigScreen = false"
+      @reload="silentReload"
+      @detail="
+        (r) => {
+          bigScreen = false;
+          openStockDetail(r);
+        }
+      "
+    />
   </div>
 </template>
+<style scoped>
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  background: #f6faf9;
+  border: 1px solid #deece9;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.detail-grid span {
+  display: block;
+  font-size: 12px;
+  color: #5b7876;
+}
+.detail-grid b {
+  color: #133b39;
+  overflow-wrap: anywhere;
+}
+</style>

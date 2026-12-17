@@ -14,11 +14,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
-from . import flows
+from . import deliveries as deliveries_api, flows
 from .access import can, check, grants, log, need, read
 from .db import (
     balances,
     categories,
+    departments,
     engine,
     entries,
     items,
@@ -87,7 +88,13 @@ def current(req: Request):
     with engine.connect() as db:
         row = (
             db.execute(
-                select(users.c.id, users.c.username, users.c.role)
+                select(
+                    users.c.id,
+                    users.c.username,
+                    users.c.role,
+                    users.c.name,
+                    users.c.department_id,
+                )
                 .join(sessions)
                 .where(
                     sessions.c.digest == digest(req.cookies.get("jq", "")),
@@ -105,6 +112,7 @@ def current(req: Request):
 
 register(app, Annotated[dict, Depends(current)])
 flows.register(app, Annotated[dict, Depends(current)])
+deliveries_api.register(app, Annotated[dict, Depends(current)])
 
 
 @app.exception_handler(IntegrityError)
@@ -305,12 +313,29 @@ def workspace(user: Annotated[dict, Depends(current)]):
                     if k in r:
                         r[k] = str(r[k])
         if can(user, "catalog") or any(
-            set(g["actions"]) & {"openings", "receive"} for g in user["grants"]
+            set(g["actions"]) & {"openings", "receive", "deliver"} for g in user["grants"]
         ):
             result["items"] = rows(select(items).order_by(items.c.id.desc()))
             result["categories"] = rows(select(categories).order_by(categories.c.path))
         elif item_ids:
             result["items"] = rows(select(items).where(items.c.id.in_(item_ids)))
+        if can(user, "deliver") or any("receive" in g["actions"] for g in user["grants"]):
+            all_depts = rows(select(departments).where(departments.c.active))
+            sup_root = next((d for d in all_depts if d["name"] == "供应商" and d["parent_id"] is None), None)
+            if sup_root:
+                sup_ids = {sup_root["id"]}
+                changed = True
+                while changed:
+                    changed = False
+                    for dep in all_depts:
+                        if dep["parent_id"] in sup_ids and dep["id"] not in sup_ids:
+                            sup_ids.add(dep["id"])
+                            changed = True
+                result["supplier_depts"] = [
+                    d for d in all_depts if d["id"] in sup_ids and d["id"] != sup_root["id"]
+                ]
+            else:
+                result["supplier_depts"] = []
         return result
 
 
