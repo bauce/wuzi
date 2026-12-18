@@ -473,7 +473,7 @@ const treeProps = computed(() => ({
 
       <div
         v-if="hasPeople"
-        class="scroll"
+        class="scroll card-table"
         role="region"
         aria-label="人员列表"
         tabindex="0"
@@ -495,19 +495,19 @@ const treeProps = computed(() => ({
               v-for="r in filteredPeople.slice((page - 1) * 15, page * 15)"
               :key="r.id"
             >
-              <td>{{ r.name || r.username }}</td>
-              <td>{{ r.username }}</td>
-              <td>{{ r.email || "—" }}</td>
-              <td>{{ personDeptName(r) }}</td>
-              <td :class="{ wrap: personScopeText(r).length > 18 }">
+              <th scope="row">{{ r.name || r.username }}</th>
+              <td data-label="账号">{{ r.username }}</td>
+              <td data-label="电子邮箱">{{ r.email || "—" }}</td>
+              <td data-label="所属部门">{{ personDeptName(r) }}</td>
+              <td data-label="角色与范围" :class="{ wrap: personScopeText(r).length > 18 }">
                 {{ personScopeText(r) }}
               </td>
-              <td>
+              <td data-label="状态">
                 <span :class="r.active ? 'on' : 'off'">
                   {{ r.active ? "启用" : "停用" }}
                 </span>
               </td>
-              <td class="actions">
+              <td class="actions" data-label="操作">
                 <button
                   v-if="editablePerson(r)"
                   type="button"
@@ -528,7 +528,7 @@ const treeProps = computed(() => ({
         </table>
       </div>
 
-      <div v-else class="scroll" role="region" aria-label="部门列表" tabindex="0">
+      <div v-else class="scroll card-table" role="region" aria-label="部门列表" tabindex="0">
         <table>
           <thead>
             <tr>
@@ -543,14 +543,14 @@ const treeProps = computed(() => ({
               v-for="r in filteredDepts.slice((page - 1) * 15, page * 15)"
               :key="r.id"
             >
-              <td>{{ r.name }}</td>
-              <td>{{ find("departments", r.parent_id)?.name || "顶级部门" }}</td>
-              <td>
+              <th scope="row">{{ r.name }}</th>
+              <td data-label="上级部门">{{ find("departments", r.parent_id)?.name || "顶级部门" }}</td>
+              <td data-label="状态">
                 <span :class="r.active ? 'on' : 'off'">
                   {{ r.active ? "启用" : "停用" }}
                 </span>
               </td>
-              <td v-if="canEditDept" class="actions">
+              <td v-if="canEditDept" class="actions" data-label="操作">
                 <button type="button" @click="openDept(r)">编辑</button>
               </td>
             </tr>

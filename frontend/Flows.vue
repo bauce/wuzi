@@ -201,7 +201,7 @@ async function submit() {
       <p class="error" v-if="filters.start > filters.end">
         结束日期不能早于起始日期
       </p>
-      <div class="scroll" tabindex="0" role="region" aria-label="物资流水">
+      <div class="scroll card-table" tabindex="0" role="region" aria-label="物资流水">
         <table>
           <thead>
             <tr>
@@ -221,8 +221,8 @@ async function submit() {
           </thead>
           <tbody>
             <tr v-for="r in logs.slice((page - 1) * 20, page * 20)" :key="r.id">
-              <td>{{ time(r) }}</td>
-              <td>
+              <th scope="row">{{ time(r) }}</th>
+              <td data-label="类型">
                 <span
                   :class="
                     ['移出', '移入'].includes(r.kind)
@@ -234,29 +234,29 @@ async function submit() {
                   >{{ r.kind }}</span
                 >
               </td>
-              <td>
+              <td data-label="物资 / 规格">
                 {{ catalog.get(r.item_id)?.name }} ·
                 {{ catalog.get(r.item_id)?.spec
                 }}<small>{{ [catalog.get(r.item_id)?.code,catalog.get(r.item_id)?.brand,catalog.get(r.item_id)?.model].filter(Boolean).join(' · ') }}</small>
               </td>
-              <td :class="Number(r.qty) > 0 ? 'positive' : 'negative'">
+              <td data-label="变动数量" :class="Number(r.qty) > 0 ? 'positive' : 'negative'">
                 {{ Number(r.qty) > 0 ? "+" : "" }}{{ Number(r.qty) }}
                 {{ catalog.get(r.item_id)?.unit }}
               </td>
-              <td>
+              <td data-label="库房 / 货架">
                 {{ rooms.get(r.warehouse_id) }}<small>{{ r.location }}</small>
               </td>
-              <td>{{ r.recipient || "—" }}</td>
-              <td>{{ operator(r) }}</td>
-              <td v-if="any('amount')">{{ r.amount ?? "—" }}</td>
-              <td v-if="any('cost')">{{ r.cost ?? "—" }}</td>
-              <td>
+              <td data-label="领用人">{{ r.recipient || "—" }}</td>
+              <td data-label="经办人">{{ operator(r) }}</td>
+              <td v-if="any('amount')" data-label="变动金额">{{ r.amount ?? "—" }}</td>
+              <td v-if="any('cost')" data-label="单位成本">{{ r.cost ?? "—" }}</td>
+              <td data-label="单号">
                 <button class="link" @click="filters = { search: doc(r) }">
                   {{ doc(r) }}
                 </button>
               </td>
-              <td>{{ r.batch || "—" }}</td>
-              <td>{{ r.expiry || "—" }}</td>
+              <td data-label="批号">{{ r.batch || "—" }}</td>
+              <td data-label="到期日">{{ r.expiry || "—" }}</td>
             </tr>
           </tbody>
         </table>
@@ -468,9 +468,24 @@ small {
   }
   .tabs {
     padding: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tabs::-webkit-scrollbar {
+    display: none;
   }
   .tabs button {
-    padding: 7px;
+    padding: 7px 10px;
+    white-space: nowrap;
+    flex: none;
+  }
+  .filters {
+    display: grid;
+    grid-template-columns: 1fr;
+    padding: 12px;
+  }
+  .filters label {
+    flex: none;
   }
   .pair {
     grid-template-columns: 1fr;

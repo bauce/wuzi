@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
-from . import deliveries as deliveries_api, flows, notify as notify_api
+from . import deliveries as deliveries_api, flows, notify as notify_api, purchases as purchases_api
 from .access import can, check, grants, log, need, read
 from .db import (
     balances,
@@ -23,6 +23,7 @@ from .db import (
     engine,
     entries,
     items,
+    purchase_settings,
     sessions,
     shelves,
     users,
@@ -55,6 +56,7 @@ class Category(Named):
 class ProductDetails(Form):
     brand: str = Field(default="", max_length=80)
     model: str = Field(default="", max_length=80)
+    category_id: int | None = Field(default=None, gt=0)
 
 
 class Item(Named, ProductDetails):
@@ -113,6 +115,7 @@ def current(req: Request):
 register(app, Annotated[dict, Depends(current)])
 flows.register(app, Annotated[dict, Depends(current)])
 deliveries_api.register(app, Annotated[dict, Depends(current)])
+purchases_api.register(app, Annotated[dict, Depends(current)])
 notify_api.register(app, Annotated[dict, Depends(current)])
 
 
@@ -184,9 +187,108 @@ def category(form: Category, user: Annotated[dict, Depends(current)]):
         path = parent + " / " + form.name
         if len(path) > 600:
             raise HTTPException(422, "分类路径过长")
-        return db.execute(
+        cid = db.execute(
             categories.insert().values(**form.model_dump(), path=path)
         ).lastrowid
+        log(db, user, "categories.add", str(cid), {"name": form.name, "path": path})
+        return cid
+
+
+@app.post("/api/categories/{cat_id}")
+def update_category(cat_id: int, form: Category, user: Annotated[dict, Depends(current)]):
+    need(user, "categories")
+    if "/" in form.name:
+        raise HTTPException(422, "分类名称不能含 /")
+    with engine.begin() as db:
+        all_cats = {
+            r.id: r
+            for r in db.execute(select(categories).order_by(categories.c.id).with_for_update())
+        }
+        target = all_cats.get(cat_id)
+        check(target is not None, "分类不存在", 404)
+        check(target.parent_id is not None, "根分类不可修改或移动", 422)
+
+        parent_id = form.parent_id
+        if parent_id is None:
+            parent_id = next(
+                (c.id for c in all_cats.values() if c.parent_id is None), None
+            )
+        parent = all_cats.get(parent_id)
+        check(parent is not None, "上级分类不存在", 422)
+
+        # Collect subtree to guard against cycles and update all descendant paths
+        children_map: dict[int | None, list] = {}
+        for c in all_cats.values():
+            children_map.setdefault(c.parent_id, []).append(c)
+        subtree = []
+        stack = [target]
+        subtree_ids = set()
+        while stack:
+            cur = stack.pop()
+            if cur.id in subtree_ids:
+                continue
+            subtree_ids.add(cur.id)
+            subtree.append(cur)
+            stack.extend(children_map.get(cur.id, []))
+
+        check(parent_id not in subtree_ids, "不能将分类移入自身或下级分类中", 422)
+
+        old_prefix = target.path
+        new_prefix = parent.path + " / " + form.name
+        check(len(new_prefix) <= 600, "分类路径过长", 422)
+        conflict = any(
+            c.path == new_prefix and c.id != target.id for c in all_cats.values()
+        )
+        check(not conflict, "同级下已存在同名分类", 409)
+
+        db.execute(
+            categories.update()
+            .where(categories.c.id == target.id)
+            .values(name=form.name, parent_id=parent_id, path=new_prefix)
+        )
+        for node in subtree:
+            if node.id == target.id:
+                continue
+            suffix = node.path[len(old_prefix) :]
+            updated_path = new_prefix + suffix
+            check(len(updated_path) <= 600, "下级分类路径超出长度限制", 422)
+            db.execute(
+                categories.update()
+                .where(categories.c.id == node.id)
+                .values(path=updated_path)
+            )
+        log(
+            db,
+            user,
+            "categories.edit",
+            str(target.id),
+            {"name": form.name, "path": new_prefix},
+        )
+        return {"id": target.id, "path": new_prefix}
+
+
+@app.post("/api/categories/{cat_id}/delete")
+def delete_category(cat_id: int, user: Annotated[dict, Depends(current)]):
+    need(user, "categories")
+    with engine.begin() as db:
+        target = db.execute(
+            select(categories).where(categories.c.id == cat_id).with_for_update()
+        ).first()
+        check(target is not None, "分类不存在", 404)
+        check(target.parent_id is not None, "根分类不可删除", 422)
+        has_child = db.scalar(
+            select(categories.c.id)
+            .where(categories.c.parent_id == cat_id)
+            .limit(1)
+        )
+        check(not has_child, "该分类下仍有子分类，请先移除子分类", 409)
+        has_item = db.scalar(
+            select(items.c.id).where(items.c.category_id == cat_id).limit(1)
+        )
+        check(not has_item, "该分类下仍有关联物资，请先调整物资所属分类", 409)
+        db.execute(categories.delete().where(categories.c.id == cat_id))
+        log(db, user, "categories.delete", str(cat_id), {"name": target.name, "path": target.path})
+        return {"ok": True}
 
 
 @app.post("/api/warehouses")
@@ -216,9 +318,14 @@ def update_details(
             select(items).where(items.c.id == item_id).with_for_update()
         ).first()
         check(target is not None, "物资不存在", 404)
-        db.execute(
-            items.update().where(items.c.id == item_id).values(**form.model_dump())
-        )
+        vals: dict = {"brand": form.brand, "model": form.model}
+        if form.category_id is not None:
+            cat_ok = db.scalar(
+                select(categories.c.id).where(categories.c.id == form.category_id)
+            )
+            check(cat_ok is not None, "所属分类不存在", 422)
+            vals["category_id"] = form.category_id
+        db.execute(items.update().where(items.c.id == item_id).values(**vals))
         return {"id": item_id}
 
 
@@ -314,13 +421,20 @@ def workspace(user: Annotated[dict, Depends(current)]):
                     if k in r:
                         r[k] = str(r[k])
         if can(user, "catalog") or any(
-            set(g["actions"]) & {"openings", "receive", "deliver"} for g in user["grants"]
+            set(g["actions"]) & {"openings", "receive", "deliver", "purchase", "purchase_approve", "purchase_final"}
+            for g in user["grants"]
         ):
             result["items"] = rows(select(items).order_by(items.c.id.desc()))
             result["categories"] = rows(select(categories).order_by(categories.c.path))
         elif item_ids:
             result["items"] = rows(select(items).where(items.c.id.in_(item_ids)))
-        if can(user, "deliver") or any("receive" in g["actions"] for g in user["grants"]):
+        if (
+            can(user, "deliver")
+            or any(
+                set(g["actions"]) & {"receive", "purchase", "purchase_approve", "purchase_final"}
+                for g in user["grants"]
+            )
+        ):
             all_depts = rows(select(departments).where(departments.c.active))
             sup_root = next((d for d in all_depts if d["name"] == "供应商" and d["parent_id"] is None), None)
             if sup_root:
@@ -337,6 +451,14 @@ def workspace(user: Annotated[dict, Depends(current)]):
                 ]
             else:
                 result["supplier_depts"] = []
+        threshold = db.scalar(
+            select(purchase_settings.c.final_threshold)
+            .order_by(purchase_settings.c.id)
+            .limit(1)
+        )
+        result["purchase_threshold"] = str(
+            threshold if threshold is not None else Decimal("2000.00")
+        )
         return result
 
 

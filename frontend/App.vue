@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from "vue";
+import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { ElDialog, ElMessage, ElPopover, ElSelect, ElOption } from "element-plus";
 import {
   Bell,
+  Close,
+  Menu as IconMenu,
   Key,
   Message,
   OfficeBuilding as Building,
@@ -12,9 +14,9 @@ import {
   Box,
   Collection,
   OfficeBuilding,
-  FolderOpened,
   Tickets,
   Setting,
+  ShoppingCart,
   ArrowDown,
   ArrowRight,
   SwitchButton,
@@ -25,24 +27,19 @@ import {
 } from "@element-plus/icons-vue";
 
 import Flows from "./Flows.vue";
-import Categories from "./Categories.vue";
+import CatalogItems from "./CatalogItems.vue";
 import Warehouses from "./Warehouses.vue";
 import Management from "./Management.vue";
 import StockVisual from "./StockVisual.vue";
 import OrgPeople from "./OrgPeople.vue";
 import BigScreen from "./BigScreen.vue";
 import Deliveries from "./Deliveries.vue";
+import Purchases from "./Purchases.vue";
 import MailConfig from "./MailConfig.vue";
 type Row = Record<string, any>;
 const nav = [
   { key: "balances", title: "库存总览", icon: Box, action: "录入期初" },
-  { key: "items", title: "物资档案", icon: Collection, action: "新增物资" },
-  {
-    key: "categories",
-    title: "物资分类",
-    icon: FolderOpened,
-    action: "新增分类",
-  },
+  { key: "catalog", title: "物资与分类", icon: Collection, action: "" },
   {
     key: "warehouses",
     title: "库房管理",
@@ -55,6 +52,7 @@ const nav = [
   { key: "mail", title: "邮箱配置", icon: Message, action: "" },
   { key: "audit", title: "授权日志", icon: Document, action: "" },
   { key: "flows", title: "出入库管理", icon: Tickets, action: "" },
+  { key: "purchases", title: "物资申购", icon: ShoppingCart, action: "" },
   { key: "deliveries", title: "送货交接", icon: DocumentChecked, action: "" },
 ];
 const data = ref<Row>(),
@@ -74,7 +72,98 @@ const stockDetail = ref<Row>();
 const notifications = ref<Row>({ count: 0, items: [] });
 const notifOpen = ref(false);
 const focusDeliveryId = ref<number | null>(null);
+const focusPurchaseId = ref<number | null>(null);
+const viewportW = ref(typeof window !== "undefined" ? window.innerWidth : 1200);
+const drawerEl = ref<HTMLDialogElement>();
+const drawerScrollerEl = ref<HTMLElement>();
+const drawerSheetEl = ref<HTMLElement>();
+const drawerOpen = ref(false);
 let notifTimer: number | undefined;
+let cleanupDrawer: (() => void) | undefined;
+
+function onResize() {
+  viewportW.value = window.innerWidth;
+}
+function onDrawerOpened() {
+  drawerOpen.value = true;
+}
+function onDrawerClosed() {
+  if (drawerEl.value?.open) drawerEl.value.close();
+  drawerOpen.value = false;
+}
+async function openDrawer() {
+  const d = drawerEl.value;
+  const sc = drawerScrollerEl.value;
+  if (!d || !sc || d.open) return;
+  d.showModal();
+  if (!CSS.supports("scroll-initial-target", "nearest")) {
+    sc.scrollTo({ left: sc.offsetWidth, behavior: "instant" as ScrollBehavior });
+    await new Promise<void>((r) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => r())),
+    );
+  }
+  sc.scrollTo({ left: 0, behavior: "auto" });
+}
+function closeDrawer() {
+  const d = drawerEl.value;
+  const sc = drawerScrollerEl.value;
+  if (!d || !sc || !d.open) return;
+  sc.scrollTo({ left: sc.offsetWidth, behavior: "auto" });
+}
+function pickNavFromDrawer(i: number) {
+  go(i);
+  closeDrawer();
+}
+
+watch(
+  [drawerEl, drawerScrollerEl, drawerSheetEl],
+  ([d, sc, s]) => {
+    cleanupDrawer?.();
+    cleanupDrawer = undefined;
+    if (!d || !sc || !s) return;
+    const threshold = 1 / Math.max(window.innerWidth, 320);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries.at(-1);
+        if (!entry) return;
+        if (entry.intersectionRatio < threshold) onDrawerClosed();
+        if (entry.intersectionRatio === 1) onDrawerOpened();
+      },
+      { root: d, threshold: [threshold, 1] },
+    );
+    observer.observe(s);
+
+    const onBackdropClick = (e: MouseEvent) => {
+      if (d.open && !s.contains(e.target as Node)) closeDrawer();
+    };
+    const onCancel = (e: Event) => {
+      if (e.cancelable) {
+        e.preventDefault();
+        closeDrawer();
+      }
+    };
+    d.addEventListener("click", onBackdropClick);
+    d.addEventListener("cancel", onCancel);
+
+    let onScroll: (() => void) | undefined;
+    if (!CSS.supports("animation-timeline: scroll()")) {
+      onScroll = () => {
+        const w = s.offsetWidth || 1;
+        const ratio = Math.max(0, Math.min(1, 1 - sc.scrollLeft / w));
+        d.style.setProperty("--drawer-backdrop", String(ratio));
+      };
+      sc.addEventListener("scroll", onScroll, { passive: true });
+    }
+
+    cleanupDrawer = () => {
+      observer.disconnect();
+      d.removeEventListener("click", onBackdropClick);
+      d.removeEventListener("cancel", onCancel);
+      if (onScroll) sc.removeEventListener("scroll", onScroll);
+    };
+  },
+  { flush: "post" },
+);
 const can = (a: string, w?: number, s?: number) =>
   !!data.value?.user.grants.some(
     (g: Row) =>
@@ -85,21 +174,26 @@ const can = (a: string, w?: number, s?: number) =>
 const any = (a: string) =>
   !!data.value?.user.grants.some((g: Row) => g.actions.includes(a));
 const systemOpen = ref(false);
-const system = (k: string) => !["balances", "flows", "deliveries"].includes(k);
+const system = (k: string) =>
+  !["balances", "flows", "purchases", "deliveries"].includes(k);
 const visible = (k: string) =>
   k === "flows"
     ? ["entries", "receive", "issue", "openings", "transfer_out"].some(any)
-    : k === "deliveries"
-      ? can("deliver") || any("receive")
-      : k === "org"
-        ? any("people") || any("departments")
-        : k === "mail"
-          ? can("mail_config")
-          : ["items", "categories"].includes(k)
-          ? any("catalog")
-          : k === "warehouses"
-            ? any("warehouse") || can("warehouse_add")
-            : any(k);
+    : k === "purchases"
+      ? ["purchase", "purchase_approve", "purchase_final", "items"].some(any) ||
+        any("receive") ||
+        can("deliver")
+      : k === "deliveries"
+        ? can("deliver") || any("receive")
+        : k === "org"
+          ? any("people") || any("departments")
+          : k === "mail"
+            ? can("mail_config")
+            : k === "catalog"
+              ? any("catalog")
+              : k === "warehouses"
+                ? any("warehouse") || can("warehouse_add")
+                : any(k);
 const managed = computed(() => ["roles", "audit"].includes(key.value));
 const admin = computed(() => data.value?.user.role === "admin");
 const writable = computed(() =>
@@ -147,26 +241,20 @@ const rows = computed(() => {
         .includes(q.value.trim().toLowerCase()),
   );
 });
-const columns = computed(() => {
-  const base = { code: "物资编码", name: "物资名称",brand:"品牌",model:"型号", spec: "规格" };
-  if (key.value === "items")
-    return {
-      ...base,
-      unit: "基本单位",
-      category: "所属分类",
-      expiry_required: "效期管理",
-    };
-  return {
-    ...base,
-    warehouse: "库房",
-    location: "货架",
-    batch: "批号",
-    expiry: "到期日",
-    qty: "数量",
-    unit: "单位",
-    ...(any("amount") ? { amount: "金额（元）" } : {}),
-  };
-});
+const columns = computed(() => ({
+  code: "物资编码",
+  name: "物资名称",
+  brand: "品牌",
+  model: "型号",
+  spec: "规格",
+  warehouse: "库房",
+  location: "货架",
+  batch: "批号",
+  expiry: "到期日",
+  qty: "数量",
+  unit: "单位",
+  ...(any("amount") ? { amount: "金额（元）" } : {}),
+}));
 const total = computed(() =>
   records("balances").reduce(
     (sum, r) => sum + BigInt(r.amount?.replace(".", "") || "0"),
@@ -188,25 +276,12 @@ function go(i: number) {
   wh.value = undefined;
   num.value = 1;
 }
-const detail=ref<Row>()
-async function saveDetails(){
- if(!detail.value)return
- const {id,brand,model}=detail.value
- await api('items/'+id+'/details',{brand,model})
- detail.value=undefined
- ElMessage.success('品牌型号已更新')
- await load()
-}
 function open() {
   if (
     key.value === "balances" &&
     (!records("items").length || !records("warehouses").length)
   ) {
     ElMessage.info("请先建立物资档案和库房");
-    return;
-  }
-  if (key.value === "items" && !records("categories").length) {
-    ElMessage.info("请先添加物资分类");
     return;
   }
   form.value = stock.value
@@ -272,7 +347,14 @@ function openTodo(item: Row) {
   if (idx >= 0) go(idx);
   if (item.target === "deliveries" && item.ref_id) {
     focusDeliveryId.value = item.ref_id;
+  } else if (item.target === "purchases" && item.ref_id) {
+    focusPurchaseId.value = item.ref_id;
   }
+}
+function jumpToDelivery(id: number) {
+  const idx = nav.findIndex((n) => n.key === "deliveries");
+  if (idx >= 0) go(idx);
+  focusDeliveryId.value = id;
 }
 async function silentReload() {
   try {
@@ -354,7 +436,7 @@ async function leave() {
   data.value = undefined;
   notifications.value = { count: 0, items: [] };
   notifOpen.value = false;
-  detail.value=undefined;go(0);
+  go(0);
   systemOpen.value = false;
 }
 async function save() {
@@ -369,8 +451,15 @@ async function save() {
   ElMessage.success("已保存");
   await load();
 }
-onMounted(() => run(load));
-onBeforeUnmount(() => window.clearInterval(notifTimer));
+onMounted(() => {
+  window.addEventListener("resize", onResize, { passive: true });
+  run(load);
+});
+onBeforeUnmount(() => {
+  window.clearInterval(notifTimer);
+  window.removeEventListener("resize", onResize);
+  cleanupDrawer?.();
+});
 </script>
 <template>
   <div v-if="ready && !data" class="auth">
@@ -433,7 +522,7 @@ onBeforeUnmount(() => window.clearInterval(notifTimer));
     </form>
   </div>
   <div v-else-if="data" class="shell">
-    <aside>
+    <aside class="desktop-aside">
       <div class="brand"><Box /> JQ 物资管理</div>
       <nav>
         <template v-for="(n, i) in nav" :key="n.key">
@@ -470,16 +559,29 @@ onBeforeUnmount(() => window.clearInterval(notifTimer));
     </aside>
     <main>
       <header>
-        <span class="crumb"
-          >{{ system(key) ? "系统管理" : "物资管理" }}　/　{{
-            page.title
-          }}</span
-        >
+        <div class="head-left">
+          <button
+            type="button"
+            class="menu-trigger"
+            aria-label="打开导航菜单"
+            aria-controls="mobile-nav-drawer"
+            :aria-expanded="drawerOpen"
+            @click="openDrawer"
+          >
+            <IconMenu />
+          </button>
+          <span class="mobile-title">{{ page.title }}</span>
+          <span class="crumb"
+            >{{ system(key) ? "系统管理" : "物资管理" }}　/　{{
+              page.title
+            }}</span
+          >
+        </div>
         <div class="head-right">
           <ElPopover
             v-model:visible="notifOpen"
             placement="bottom-end"
-            :width="370"
+            :width="Math.min(370, Math.max(280, viewportW - 24))"
             trigger="click"
           >
             <template #reference>
@@ -549,6 +651,17 @@ onBeforeUnmount(() => window.clearInterval(notifTimer));
           @reload="run(load)"
           @opening="open"
         />
+        <Purchases
+          v-else-if="key === 'purchases'"
+          :data="data"
+          :can="can"
+          :any="any"
+          :api="api"
+          :focus-id="focusPurchaseId"
+          @focused="focusPurchaseId = null"
+          @open-delivery="jumpToDelivery"
+          @reload="run(load)"
+        />
         <Deliveries
           v-else-if="key === 'deliveries'"
           :data="data"
@@ -570,10 +683,10 @@ onBeforeUnmount(() => window.clearInterval(notifTimer));
           :api="api"
           @reload="run(load)"
         />
-        <Categories
-          v-else-if="key === 'categories'"
+        <CatalogItems
+          v-else-if="key === 'catalog'"
           :data="data"
-          :edit="can('categories')"
+          :can="can"
           :api="api"
           @reload="run(load)"
         />
@@ -718,7 +831,7 @@ onBeforeUnmount(() => window.clearInterval(notifTimer));
               <button aria-label="刷新" @click="run(load)"><Refresh /></button>
             </div>
             <div
-              class="scroll"
+              class="scroll card-table"
               tabindex="0"
               role="region"
               :aria-label="page.title"
@@ -729,7 +842,7 @@ onBeforeUnmount(() => window.clearInterval(notifTimer));
                     <th scope="col" v-for="(title, k) in columns" :key="k">
                       {{ title }}
                     </th>
-                    <th v-if="key === 'balances' || (key === 'items' && can('items'))" scope="col">操作</th>
+                    <th v-if="key === 'balances'" scope="col">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -737,22 +850,16 @@ onBeforeUnmount(() => window.clearInterval(notifTimer));
                     v-for="r in rows.slice((num - 1) * 15, num * 15)"
                     :key="r.id"
                   >
-                    <td v-for="(_, k) in columns" :key="k">
-                      {{
-                        k === "expiry_required"
-                          ? r[k]
-                            ? "启用"
-                            : "关闭"
-                          : r[k] || "—"
-                      }}
-                    </td>
-                    <td v-if="key === 'balances'" class="actions">
+                    <template v-for="(title, k, idx) in columns" :key="k">
+                      <th v-if="idx === 0" scope="row">
+                        {{ r[k] || "—" }}
+                      </th>
+                      <td v-else :data-label="title">
+                        {{ r[k] || "—" }}
+                      </td>
+                    </template>
+                    <td v-if="key === 'balances'" class="actions" data-label="操作">
                       <button type="button" @click="openStockDetail(r)">详情</button>
-                    </td>
-                    <td v-else-if="key === 'items' && can('items')">
-                      <button type="button" style="color: #0b7a6f" @click="detail = { ...r }">
-                        编辑品牌型号
-                      </button>
                     </td>
                   </tr>
                 </tbody>
@@ -761,9 +868,8 @@ onBeforeUnmount(() => window.clearInterval(notifTimer));
             <div class="empty" v-if="!rows.length">
               <Box />{{ q || wh ? "没有符合条件的记录" : "暂无记录" }}
               <div v-if="admin && key === 'balances' && !data.balances.length">
-                首次使用请依次完成 <button @click="go(2)">添加分类</button> →
-                <button @click="go(1)">建立档案</button> →
-                <button @click="go(3)">新增库房</button> → 录入期初
+                首次使用请依次完成 <button @click="go(1)">建立分类与档案</button> →
+                <button @click="go(2)">新增库房</button> → 录入期初
               </div>
             </div>
             <footer>
@@ -778,12 +884,6 @@ onBeforeUnmount(() => window.clearInterval(notifTimer));
         </template>
       </section>
     </main>
-    <ElDialog :model-value="!!detail" title="编辑品牌型号" width="min(460px,94vw)" @close="detail=undefined">
-    <form v-if="detail" @submit.prevent="run(saveDetails)">
-    <p>{{detail.code}} · {{detail.name}} · {{detail.spec}}</p>
-    <label>品牌<input v-model="detail.brand" maxlength="80"/></label><label>型号<input v-model="detail.model" maxlength="80"/></label>
-    <div class="end"><button type="button" @click="detail=undefined">取消</button><button class="primary" :disabled="busy">保存</button></div></form>
-    </ElDialog>
     <ElDialog
       v-model="dialog"
       :title="stock ? '录入期初' : page.action"
@@ -917,7 +1017,7 @@ onBeforeUnmount(() => window.clearInterval(notifTimer));
           <div v-if="stockDetail.avgCost !== undefined && any('cost')"><span>参考均价</span><b>¥ {{ stockDetail.avgCost }} / {{ stockDetail.unit }}</b></div>
         </div>
         <h3 style="margin:16px 0 8px;font-size:15px;color:#143b39">关联批次流水（最近 {{ stockDetail.logs.length }} 条）</h3>
-        <div v-if="stockDetail.logs.length" class="scroll" style="max-height:38vh">
+        <div v-if="stockDetail.logs.length" class="scroll card-table" style="max-height:38vh" tabindex="0" role="region" aria-label="关联批次流水">
           <table>
             <thead>
               <tr>
@@ -932,13 +1032,13 @@ onBeforeUnmount(() => window.clearInterval(notifTimer));
             </thead>
             <tbody>
               <tr v-for="e in stockDetail.logs" :key="e.id">
-                <td>{{ (e.occurred || e.created).replace("T", " ") }}</td>
-                <td>{{ e.kind }}</td>
-                <td>{{ e.document || "QC-" + e.id }}</td>
-                <td>{{ Number(e.qty) > 0 ? "+" : "" }}{{ e.qty }} {{ stockDetail.unit }}</td>
-                <td v-if="any('cost')">{{ e.cost ?? "—" }}</td>
-                <td v-if="any('amount')">{{ e.amount ?? "—" }}</td>
-                <td>{{ e.operator || e.username }}{{ e.recipient ? " → " + e.recipient : "" }}</td>
+                <th scope="row">{{ (e.occurred || e.created).replace("T", " ") }}</th>
+                <td data-label="类型">{{ e.kind }}</td>
+                <td data-label="单号">{{ e.document || "QC-" + e.id }}</td>
+                <td data-label="变动数量">{{ Number(e.qty) > 0 ? "+" : "" }}{{ e.qty }} {{ stockDetail.unit }}</td>
+                <td v-if="any('cost')" data-label="单位成本">{{ e.cost ?? "—" }}</td>
+                <td v-if="any('amount')" data-label="变动金额">{{ e.amount ?? "—" }}</td>
+                <td data-label="经办人 / 领用人">{{ e.operator || e.username }}{{ e.recipient ? " → " + e.recipient : "" }}</td>
               </tr>
             </tbody>
           </table>
@@ -965,6 +1065,106 @@ onBeforeUnmount(() => window.clearInterval(notifTimer));
         }
       "
     />
+    <nav class="mobile-tabbar" aria-label="快捷导航">
+      <template v-for="(n, i) in nav" :key="'tab-' + n.key">
+        <button
+          v-if="!system(n.key) && visible(n.key)"
+          type="button"
+          :class="{ active: key === n.key }"
+          @click="go(i)"
+        >
+          <component :is="n.icon" />
+          <span>{{
+            {
+              库存总览: "库存",
+              出入库管理: "出入库",
+              物资申购: "申购",
+              送货交接: "送货",
+            }[n.title] || n.title
+          }}</span>
+        </button>
+      </template>
+      <button
+        type="button"
+        :class="{ active: system(key) }"
+        aria-controls="mobile-nav-drawer"
+        :aria-expanded="drawerOpen"
+        @click="openDrawer"
+      >
+        <Setting />
+        <span>更多</span>
+      </button>
+    </nav>
+    <dialog
+      ref="drawerEl"
+      id="mobile-nav-drawer"
+      class="Drawer"
+      aria-label="导航菜单"
+    >
+      <div ref="drawerScrollerEl" class="Drawer-scroller">
+        <nav ref="drawerSheetEl" class="Drawer-sheet" aria-label="移动端主导航">
+          <div class="Drawer-head">
+            <div class="brand"><Box /> JQ 物资管理</div>
+            <button
+              type="button"
+              class="Drawer-close"
+              aria-label="关闭导航菜单"
+              autofocus
+              @click="closeDrawer"
+            >
+              <Close />
+            </button>
+          </div>
+          <div class="Drawer-links">
+            <template v-for="(n, i) in nav" :key="'m-' + n.key">
+              <button
+                v-if="!system(n.key) && visible(n.key)"
+                type="button"
+                :class="{ active: key === n.key }"
+                @click="pickNavFromDrawer(i)"
+              >
+                <component :is="n.icon" />{{ n.title }}
+              </button>
+            </template>
+            <template v-if="nav.some((n) => system(n.key) && visible(n.key))">
+              <div
+                style="
+                  margin: 10px 8px 4px;
+                  font-size: 12px;
+                  font-weight: 600;
+                  color: #6b8785;
+                "
+              >
+                系统管理
+              </div>
+              <template v-for="(n, i) in nav" :key="'ms-' + n.key">
+                <button
+                  v-if="system(n.key) && visible(n.key)"
+                  type="button"
+                  :class="{ active: key === n.key }"
+                  @click="pickNavFromDrawer(i)"
+                >
+                  <component :is="n.icon" />{{ n.title }}
+                </button>
+              </template>
+            </template>
+          </div>
+          <div class="Drawer-foot">
+            <span>{{ data.user.name || data.user.username }} · {{ admin ? "管理员" : "成员" }}</span>
+            <button
+              type="button"
+              class="Drawer-logout"
+              @click="
+                closeDrawer();
+                run(leave);
+              "
+            >
+              <SwitchButton /> 退出
+            </button>
+          </div>
+        </nav>
+      </div>
+    </dialog>
   </div>
 </template>
 <style scoped>
@@ -1011,7 +1211,7 @@ onBeforeUnmount(() => window.clearInterval(notifTimer));
 .notif-list {
   display: grid;
   gap: 8px;
-  max-height: 340px;
+  max-height: min(62dvh, 460px);
   overflow: auto;
 }
 .notif-item {

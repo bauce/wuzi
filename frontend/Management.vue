@@ -32,21 +32,31 @@ const logNames: Record<string, string> = {
   departments: "部门",
   people: "人员",
   roles: "角色",
+  categories: "物资分类",
   shelves: "货架",
   warehouses: "库房",
   deliveries: "送货单",
+  purchases: "申购单",
   mail: "邮箱配置",
 };
 const logOps: Record<string, string> = {
   add: "新增",
   edit: "修改",
+  delete: "删除",
   revise: "更正",
-  reject: "退回",
+  reject: "驳回/退回",
   inspect: "核验",
   sign_supplier: "供方签字",
   sign_keeper: "收方签字",
   post: "双签入库",
   cancel: "取消",
+  first_approve: "主管初审",
+  final_approve: "财务终审",
+  decide: "临时品名决策",
+  dispatch: "派发供应商",
+  to_delivery: "转送货单",
+  direct_receive: "直接入库",
+  settings: "修改阈值",
 };
 
 const f = ref<Row>({});
@@ -173,7 +183,7 @@ async function save() {
       </button>
     </div>
 
-    <div class="scroll" role="region" :aria-label="names[kind]" tabindex="0">
+    <div class="scroll card-table" role="region" :aria-label="names[kind]" tabindex="0">
       <table>
         <thead>
           <tr>
@@ -183,16 +193,19 @@ async function save() {
         </thead>
         <tbody>
           <tr v-for="r in rows.slice((page - 1) * 15, page * 15)" :key="r.id">
-            <td
-              v-for="(v, i) in cells(r)"
-              :key="i"
-              :class="{ wrap: v?.length > 18 }"
-            >
-              <span :class="{ on: v === '启用', off: v === '停用' }">{{
-                v
-              }}</span>
-            </td>
-            <td class="actions">
+            <template v-for="(v, i) in cells(r)" :key="i">
+              <th v-if="i === 0" scope="row">{{ v }}</th>
+              <td
+                v-else
+                :data-label="cols[kind]?.[i]"
+                :class="{ wrap: v?.length > 18 }"
+              >
+                <span :class="{ on: v === '启用', off: v === '停用' }">{{
+                  v
+                }}</span>
+              </td>
+            </template>
+            <td class="actions" data-label="操作">
               <button v-if="editable()" type="button" @click="open(r)">
                 编辑
               </button>

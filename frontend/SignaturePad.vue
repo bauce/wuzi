@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 const props = defineProps<{
   modelValue: string;
@@ -14,15 +14,23 @@ const canvasEl = ref<HTMLCanvasElement>();
 const drawing = ref(false);
 const hasInk = ref(false);
 
+let ro: ResizeObserver | undefined;
+
 function setupCanvas() {
   const c = canvasEl.value;
   if (!c) return;
   const rect = c.getBoundingClientRect();
-  const w = Math.max(260, Math.round(rect.width || 320));
-  const h = 132;
+  const w = Math.round(rect.width);
+  const h = Math.round(rect.height || 132);
+  if (w < 60 || h < 60) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  c.width = w * dpr;
-  c.height = h * dpr;
+  const targetW = w * dpr;
+  const targetH = h * dpr;
+  if (c.width === targetW && c.height === targetH) return;
+
+  const snapshot = hasInk.value ? c.toDataURL("image/png") : "";
+  c.width = targetW;
+  c.height = targetH;
   const ctx = c.getContext("2d");
   if (!ctx) return;
   ctx.scale(dpr, dpr);
@@ -30,6 +38,14 @@ function setupCanvas() {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.strokeStyle = "#0f3d39";
+
+  if (snapshot) {
+    const img = new Image();
+    img.onload = () => {
+      ctx.drawImage(img, 0, 0, w, h);
+    };
+    img.src = snapshot;
+  }
 }
 
 function pos(e: PointerEvent) {
@@ -92,7 +108,14 @@ watch(
   },
 );
 
-onMounted(setupCanvas);
+onMounted(() => {
+  setupCanvas();
+  if (canvasEl.value && typeof ResizeObserver !== "undefined") {
+    ro = new ResizeObserver(() => setupCanvas());
+    ro.observe(canvasEl.value);
+  }
+});
+onBeforeUnmount(() => ro?.disconnect());
 </script>
 
 <template>
@@ -143,5 +166,10 @@ onMounted(setupCanvas);
   border-radius: 8px;
   touch-action: none;
   cursor: crosshair;
+}
+@media (pointer: coarse) {
+  .sig-canvas {
+    height: 172px;
+  }
 }
 </style>

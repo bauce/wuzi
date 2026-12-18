@@ -419,7 +419,7 @@ const formTotal = computed(() => {
       </button>
     </div>
 
-    <div class="scroll" tabindex="0" role="region" aria-label="送货单列表">
+    <div class="scroll card-table" tabindex="0" role="region" aria-label="送货单列表">
       <table>
         <thead>
           <tr>
@@ -435,12 +435,12 @@ const formTotal = computed(() => {
         </thead>
         <tbody>
           <tr v-for="r in filtered" :key="r.id">
-            <td><b>{{ r.document }}</b></td>
-            <td>{{ r.supplier_name }}</td>
-            <td>v{{ r.version }}</td>
-            <td>{{ r.delivered_at.replace("T", " ") }}</td>
-            <td>{{ r.lines.length }} 项 · ¥ {{ r.total_amount }}</td>
-            <td>
+            <th scope="row"><b>{{ r.document }}</b></th>
+            <td data-label="供应商">{{ r.supplier_name }}</td>
+            <td data-label="版本">v{{ r.version }}</td>
+            <td data-label="送货时间">{{ r.delivered_at.replace("T", " ") }}</td>
+            <td data-label="明细 / 金额">{{ r.lines.length }} 项 · ¥ {{ r.total_amount }}</td>
+            <td data-label="签字进度">
               <span class="sign-mini" :class="{ done: r.supplier_signed }">
                 供{{ r.supplier_signed ? "✓" : "○" }}
               </span>
@@ -448,12 +448,12 @@ const formTotal = computed(() => {
                 收{{ r.keeper_signed ? "✓" : "○" }}
               </span>
             </td>
-            <td>
+            <td data-label="状态">
               <span class="st-tag" :class="statusClass(r.status)">
                 {{ r.status }}
               </span>
             </td>
-            <td class="actions">
+            <td class="actions" data-label="操作">
               <button type="button" @click="openDetail(r.id)">
                 {{ r.status === "待签字" ? "查看 / 签字" : r.status === "待验收" && canReceive ? "核验分仓" : "详情" }}
               </button>
@@ -662,7 +662,7 @@ const formTotal = computed(() => {
 
       <!-- 库管验收分仓编辑态 -->
       <template v-if="detail.status === '待验收' && canReceive">
-        <div class="scroll">
+        <div class="scroll card-table" tabindex="0" role="region" aria-label="验收分仓明细">
           <table>
             <thead>
               <tr>
@@ -678,14 +678,14 @@ const formTotal = computed(() => {
             </thead>
             <tbody>
               <tr v-for="(l, idx) in inspectLines" :key="l.line_id">
-                <td>{{ itemLabel(l.item_id) }}</td>
-                <td>{{ l.batch || "—" }}<br /><small>{{ l.expiry || "非效期" }}</small></td>
-                <td>{{ l.qty }} {{ catalog.get(l.item_id)?.unit }}</td>
-                <td style="min-width:110px">
+                <th scope="row">{{ itemLabel(l.item_id) }}</th>
+                <td data-label="批次 / 效期">{{ l.batch || "—" }}<br /><small>{{ l.expiry || "非效期" }}</small></td>
+                <td data-label="送货数">{{ l.qty }} {{ catalog.get(l.item_id)?.unit }}</td>
+                <td data-label="实收合格数" class="cell-ctrl">
                   <input v-model="l.accepted_qty" inputmode="decimal" />
                 </td>
-                <td>{{ l.cost }}</td>
-                <td style="min-width:140px">
+                <td data-label="单价">{{ l.cost }}</td>
+                <td data-label="入库库房" class="cell-ctrl">
                   <select
                     v-model="l.warehouse_id"
                     @change="l.shelf_id = receiveShelves.find((s) => s.warehouse_id === l.warehouse_id)?.id"
@@ -696,7 +696,7 @@ const formTotal = computed(() => {
                     </option>
                   </select>
                 </td>
-                <td style="min-width:150px">
+                <td data-label="入库货架" class="cell-ctrl">
                   <select v-model="l.shelf_id" :disabled="!l.warehouse_id">
                     <option :value="undefined" disabled>选货架</option>
                     <option
@@ -708,7 +708,7 @@ const formTotal = computed(() => {
                     </option>
                   </select>
                 </td>
-                <td style="min-width:130px">
+                <td data-label="核验备注" class="cell-ctrl">
                   <input v-model="l.remark" placeholder="差异说明" />
                 </td>
               </tr>
@@ -730,7 +730,7 @@ const formTotal = computed(() => {
       </template>
 
       <!-- 只读明细表（待更正 / 待签字 / 已入库 / 已取消） -->
-      <div v-else class="scroll">
+      <div v-else class="scroll card-table" tabindex="0" role="region" aria-label="送货交接明细">
         <table>
           <thead>
             <tr>
@@ -746,17 +746,17 @@ const formTotal = computed(() => {
           </thead>
           <tbody>
             <tr v-for="l in detail.lines" :key="l.id">
-              <td>{{ itemLabel(l.item_id) }}</td>
-              <td>{{ l.batch || "—" }}<br /><small>{{ l.expiry || "非效期" }}</small></td>
-              <td>{{ l.qty }} {{ catalog.get(l.item_id)?.unit }}</td>
-              <td><b>{{ l.accepted_qty || l.qty }}</b> {{ catalog.get(l.item_id)?.unit }}</td>
-              <td>{{ l.cost }}</td>
-              <td>¥ {{ l.amount }}</td>
-              <td>
+              <th scope="row">{{ itemLabel(l.item_id) }}</th>
+              <td data-label="批号 / 到期日">{{ l.batch || "—" }}<br /><small>{{ l.expiry || "非效期" }}</small></td>
+              <td data-label="送货数">{{ l.qty }} {{ catalog.get(l.item_id)?.unit }}</td>
+              <td data-label="实收数"><b>{{ l.accepted_qty || l.qty }}</b> {{ catalog.get(l.item_id)?.unit }}</td>
+              <td data-label="单价">{{ l.cost }}</td>
+              <td data-label="金额">¥ {{ l.amount }}</td>
+              <td data-label="目标库房 / 货架">
                 {{ l.warehouse_id ? roomMap.get(l.warehouse_id) || "库房#" + l.warehouse_id : "未分配" }}
                 <small v-if="l.shelf_id"> / {{ shelfMap.get(l.shelf_id)?.name || "货架#" + l.shelf_id }}</small>
               </td>
-              <td>{{ l.remark || "—" }}</td>
+              <td data-label="备注">{{ l.remark || "—" }}</td>
             </tr>
           </tbody>
         </table>
@@ -1054,9 +1054,27 @@ const formTotal = computed(() => {
 @media (max-width: 720px) {
   .del-grid,
   .del-sub,
-  .sign-grid,
-  .steps-bar {
+  .sign-grid {
     grid-template-columns: 1fr;
+  }
+  .steps-bar {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .meta-box {
+    grid-template-columns: 1fr 1fr;
+    padding: 10px 12px;
+  }
+  .inspect-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .reject-box {
+    flex-direction: column;
+    min-width: 0;
+  }
+  .del-rm {
+    width: 100%;
   }
 }
 </style>

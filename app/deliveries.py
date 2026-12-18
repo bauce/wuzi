@@ -18,6 +18,7 @@ from .db import (
     engine,
     entries,
     items,
+    purchase_lines,
     shelves,
     users,
     warehouses,
@@ -191,6 +192,7 @@ def serialize_delivery(row, lines: list, user: dict, include_sig: bool = False) 
         "supplier_dept_id": row.supplier_dept_id,
         "supplier_name": row.supplier_name,
         "supplier_user_id": row.supplier_user_id,
+        "purchase_id": row.purchase_id,
         "status": row.status,
         "version": row.version,
         "delivered_at": row.delivered_at.isoformat(timespec="seconds"),
@@ -780,6 +782,42 @@ def register(app, dep):
                     )
                 updates["status"] = "已入库"
                 updates["posted_at"] = now_stamp
+                if row.purchase_id is not None:
+                    from .purchases import recompute_purchase_status
+
+                    pl_rows = {
+                        p["id"]: dict(p)
+                        for p in db.execute(
+                            select(purchase_lines)
+                            .where(purchase_lines.c.purchase_id == row.purchase_id)
+                            .order_by(purchase_lines.c.id)
+                            .with_for_update()
+                        ).mappings()
+                    }
+                    for l in lines:
+                        target_pl = (
+                            pl_rows.get(l.purchase_line_id)
+                            if l.purchase_line_id is not None
+                            else None
+                        )
+                        if target_pl is None:
+                            target_pl = next(
+                                (
+                                    p
+                                    for p in pl_rows.values()
+                                    if p["item_id"] == l.item_id and p["stock_decision"] == "stock"
+                                ),
+                                None,
+                            )
+                        if target_pl is not None:
+                            new_recv = target_pl["received_qty"] + l.accepted_qty
+                            db.execute(
+                                purchase_lines.update()
+                                .where(purchase_lines.c.id == target_pl["id"])
+                                .values(received_qty=new_recv)
+                            )
+                            target_pl["received_qty"] = new_recv
+                    recompute_purchase_status(db, row.purchase_id)
 
             db.execute(
                 deliveries.update().where(deliveries.c.id == row.id).values(**updates)

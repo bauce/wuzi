@@ -215,13 +215,87 @@ CREATE TABLE IF NOT EXISTS opening_entries (
         REFERENCES shelves (warehouse_id, name) ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- 14. 供应商送货单表（支持送货、核验、退回更正与双方手写签字）
+-- 14. 申购终审阈值设置、申购单及明细表（放在 deliveries 之前以满足外键依赖）
+CREATE TABLE IF NOT EXISTS purchase_settings (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    final_threshold DECIMAL(18, 2) NOT NULL DEFAULT 2000.00,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT NULL,
+    PRIMARY KEY (id),
+    KEY updated_by (updated_by),
+    CONSTRAINT purchase_settings_ibfk_1 FOREIGN KEY (updated_by) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS purchases (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    document VARCHAR(80) NOT NULL,
+    requester_id BIGINT NOT NULL,
+    department_id BIGINT NULL,
+    urgency VARCHAR(16) NOT NULL DEFAULT '常规',
+    needed_by DATE NULL,
+    reason VARCHAR(300) NOT NULL DEFAULT '',
+    status VARCHAR(24) NOT NULL DEFAULT '待初审',
+    version BIGINT NOT NULL DEFAULT 1,
+    threshold_snapshot DECIMAL(18, 2) NOT NULL DEFAULT 2000.00,
+    reject_reason VARCHAR(300) NOT NULL DEFAULT '',
+    first_approver_id BIGINT NULL,
+    first_approved_at DATETIME NULL,
+    first_comment VARCHAR(300) NOT NULL DEFAULT '',
+    final_approver_id BIGINT NULL,
+    final_approved_at DATETIME NULL,
+    final_comment VARCHAR(300) NOT NULL DEFAULT '',
+    fulfill_mode VARCHAR(24) NOT NULL DEFAULT '',
+    supplier_dept_id BIGINT NULL,
+    supplier_name VARCHAR(80) NOT NULL DEFAULT '',
+    created DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY document (document),
+    KEY ix_purchases_status (status),
+    KEY ix_purchases_created (created),
+    KEY requester_id (requester_id),
+    KEY department_id (department_id),
+    KEY first_approver_id (first_approver_id),
+    KEY final_approver_id (final_approver_id),
+    KEY supplier_dept_id (supplier_dept_id),
+    CONSTRAINT purchases_ibfk_1 FOREIGN KEY (department_id) REFERENCES departments (id),
+    CONSTRAINT purchases_ibfk_2 FOREIGN KEY (final_approver_id) REFERENCES users (id),
+    CONSTRAINT purchases_ibfk_3 FOREIGN KEY (first_approver_id) REFERENCES users (id),
+    CONSTRAINT purchases_ibfk_4 FOREIGN KEY (requester_id) REFERENCES users (id),
+    CONSTRAINT purchases_ibfk_5 FOREIGN KEY (supplier_dept_id) REFERENCES departments (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS purchase_lines (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    purchase_id BIGINT NOT NULL,
+    item_id BIGINT NULL,
+    temp_name VARCHAR(120) NOT NULL DEFAULT '',
+    temp_spec VARCHAR(120) NOT NULL DEFAULT '',
+    temp_unit VARCHAR(16) NOT NULL DEFAULT '',
+    stock_decision VARCHAR(24) NOT NULL DEFAULT 'stock',
+    decision_by BIGINT NULL,
+    decision_note VARCHAR(200) NOT NULL DEFAULT '',
+    requested_qty DECIMAL(18, 4) NOT NULL,
+    approved_qty DECIMAL(18, 4) NULL,
+    est_cost DECIMAL(18, 6) NOT NULL DEFAULT 0,
+    received_qty DECIMAL(18, 4) NOT NULL DEFAULT 0,
+    remark VARCHAR(200) NOT NULL DEFAULT '',
+    PRIMARY KEY (id),
+    KEY purchase_id (purchase_id),
+    KEY item_id (item_id),
+    KEY decision_by (decision_by),
+    CONSTRAINT purchase_lines_ibfk_1 FOREIGN KEY (decision_by) REFERENCES users (id),
+    CONSTRAINT purchase_lines_ibfk_2 FOREIGN KEY (item_id) REFERENCES items (id),
+    CONSTRAINT purchase_lines_ibfk_3 FOREIGN KEY (purchase_id) REFERENCES purchases (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 15. 供应商送货单表（支持送货、核验、退回更正与双方手写签字）
 CREATE TABLE IF NOT EXISTS deliveries (
     id BIGINT NOT NULL AUTO_INCREMENT,
     document VARCHAR(80) NOT NULL,
     supplier_dept_id BIGINT NULL,
     supplier_name VARCHAR(80) NOT NULL,
     supplier_user_id BIGINT NOT NULL,
+    purchase_id BIGINT NULL,
     status VARCHAR(24) NOT NULL DEFAULT '待验收',
     version BIGINT NOT NULL DEFAULT 1,
     delivered_at DATETIME NOT NULL,
@@ -247,6 +321,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
     KEY ix_deliveries_time (delivered_at),
     KEY supplier_dept_id (supplier_dept_id),
     KEY supplier_user_id (supplier_user_id),
+    KEY purchase_id (purchase_id),
     KEY inspector_id (inspector_id),
     KEY supplier_sign_user_id (supplier_sign_user_id),
     KEY keeper_sign_user_id (keeper_sign_user_id),
@@ -254,13 +329,15 @@ CREATE TABLE IF NOT EXISTS deliveries (
     CONSTRAINT deliveries_ibfk_2 FOREIGN KEY (keeper_sign_user_id) REFERENCES users (id),
     CONSTRAINT deliveries_ibfk_3 FOREIGN KEY (supplier_dept_id) REFERENCES departments (id),
     CONSTRAINT deliveries_ibfk_4 FOREIGN KEY (supplier_sign_user_id) REFERENCES users (id),
-    CONSTRAINT deliveries_ibfk_5 FOREIGN KEY (supplier_user_id) REFERENCES users (id)
+    CONSTRAINT deliveries_ibfk_5 FOREIGN KEY (supplier_user_id) REFERENCES users (id),
+    CONSTRAINT fk_deliveries_purchase_id FOREIGN KEY (purchase_id) REFERENCES purchases (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- 15. 供应商送货明细行表
+-- 16. 供应商送货明细行表
 CREATE TABLE IF NOT EXISTS delivery_lines (
     id BIGINT NOT NULL AUTO_INCREMENT,
     delivery_id BIGINT NOT NULL,
+    purchase_line_id BIGINT NULL,
     item_id BIGINT NOT NULL,
     qty DECIMAL(18, 4) NOT NULL,
     accepted_qty DECIMAL(18, 4) NULL,
@@ -272,16 +349,18 @@ CREATE TABLE IF NOT EXISTS delivery_lines (
     remark VARCHAR(200) NOT NULL DEFAULT '',
     PRIMARY KEY (id),
     KEY delivery_id (delivery_id),
+    KEY purchase_line_id (purchase_line_id),
     KEY item_id (item_id),
     KEY warehouse_id (warehouse_id),
     KEY shelf_id (shelf_id),
     CONSTRAINT delivery_lines_ibfk_1 FOREIGN KEY (delivery_id) REFERENCES deliveries (id) ON DELETE CASCADE,
     CONSTRAINT delivery_lines_ibfk_2 FOREIGN KEY (item_id) REFERENCES items (id),
     CONSTRAINT delivery_lines_ibfk_3 FOREIGN KEY (shelf_id) REFERENCES shelves (id),
-    CONSTRAINT delivery_lines_ibfk_4 FOREIGN KEY (warehouse_id) REFERENCES warehouses (id)
+    CONSTRAINT delivery_lines_ibfk_4 FOREIGN KEY (warehouse_id) REFERENCES warehouses (id),
+    CONSTRAINT fk_delivery_lines_purchase_line_id FOREIGN KEY (purchase_line_id) REFERENCES purchase_lines (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- 16. 通知邮箱配置表（用于送货交接等消息提醒）
+-- 17. 通知邮箱配置表（用于送货交接等消息提醒）
 CREATE TABLE IF NOT EXISTS mail_settings (
     id BIGINT NOT NULL AUTO_INCREMENT,
     enabled TINYINT(1) NOT NULL DEFAULT 0,
@@ -303,7 +382,12 @@ CREATE TABLE IF NOT EXISTS mail_settings (
 -- =============================================================================
 
 -- 标记当前迁移版本为 head
-INSERT IGNORE INTO alembic_version (version_num) VALUES ('c5e92a1f8b03');
+INSERT IGNORE INTO alembic_version (version_num) VALUES ('d6f2a38b9c04');
+
+-- 默认申购终审阈值（2000 元）
+INSERT INTO purchase_settings (final_threshold)
+SELECT 2000.00 FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM purchase_settings);
 
 -- 物资分类唯一共享根节点
 INSERT IGNORE INTO categories (name, parent_id, path)

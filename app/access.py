@@ -23,6 +23,9 @@ GLOBAL = {
     "audit": "查看授权日志",
     "deliver": "供应商送货与签字",
     "mail_config": "配置通知邮箱",
+    "purchase": "发起申购",
+    "purchase_approve": "部门主管初审",
+    "purchase_final": "财务/总经理终审",
 }
 SCOPED = {
     "warehouse": "查看库房与货架",
@@ -42,8 +45,6 @@ SCOPED = {
 ALL = GLOBAL | SCOPED
 # Future workflow gates are separate from currently available operations.
 FUTURE = {
-    "purchase": "申请采购",
-    "purchase_approve": "采购审批",
     "apply": "申请领用",
     "approve": "领用审批",
     "count": "盘点录入",

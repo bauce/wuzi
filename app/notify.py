@@ -20,6 +20,8 @@ from .db import (
     delivery_lines,
     engine,
     mail_settings,
+    purchase_lines,
+    purchases,
     shelves,
     users,
 )
@@ -217,6 +219,91 @@ def notify_delivery_event(delivery_id: int, event: str):
         )
 
 
+def notify_purchase_event(purchase_id: int, event: str):
+    from .purchases import can_final_approve, can_first_approve
+
+    try:
+        with engine.connect() as db:
+            row = db.execute(
+                select(purchases).where(purchases.c.id == purchase_id)
+            ).first()
+            if not row:
+                return
+            lines = db.execute(
+                select(purchase_lines).where(purchase_lines.c.purchase_id == purchase_id)
+            ).all()
+            mail_users = _user_grants_map(db)
+            req_emails = [u["email"] for u in mail_users if u["id"] == row.requester_id]
+            first_emails = [
+                u["email"]
+                for u in mail_users
+                if u["role"] != "admin" and can_first_approve(db, u, row)
+            ]
+            if not first_emails:
+                first_emails = [u["email"] for u in mail_users if u["role"] == "admin"]
+            final_emails = [
+                u["email"]
+                for u in mail_users
+                if u["role"] != "admin" and can_final_approve(u, row)
+            ]
+            if not final_emails:
+                final_emails = [u["email"] for u in mail_users if u["role"] == "admin"]
+            sup_emails = [
+                u["email"]
+                for u in mail_users
+                if row.supplier_dept_id is not None
+                and u["department_id"] == row.supplier_dept_id
+                and can(u, "deliver")
+            ]
+            keeper_emails = [
+                u["email"]
+                for u in mail_users
+                if u["role"] != "admin" and has_receive(u)
+            ]
+    except Exception as exc:
+        print(f"[mail] Failed loading purchase {purchase_id} for notify: {exc}", file=sys.stderr)
+        return
+
+    doc = row.document
+    if event in ("created", "revised"):
+        send_mail_async(
+            first_emails,
+            f"[JQ物资] 新申购单待初审：{doc}",
+            f"申购单 {doc}（共 {len(lines)} 项明细）已提交，请部门主管登录系统进行初审。",
+        )
+    elif event == "need_final":
+        send_mail_async(
+            final_emails,
+            f"[JQ物资] 申购单金额超阈值待终审：{doc}",
+            f"申购单 {doc} 已通过部门初审，因总额超过终审阈值，请财务/总经理登录系统终审。",
+        )
+    elif event == "approved":
+        targets = req_emails + keeper_emails + sup_emails
+        send_mail_async(
+            targets,
+            f"[JQ物资] 申购单已批准可执行采购：{doc}",
+            f"申购单 {doc} 已审批通过，可派发供应商转送货交接或由库房直接办理入库。",
+        )
+    elif event == "rejected":
+        send_mail_async(
+            req_emails,
+            f"[JQ物资] 申购单已驳回：{doc}",
+            f"您的申购单 {doc} 已被审批人驳回。\n驳回原因：{row.reject_reason}\n请登录系统修改后重新提交。",
+        )
+    elif event == "dispatched":
+        send_mail_async(
+            sup_emails,
+            f"[JQ物资] 收到新采购派发单：{doc}",
+            f"单位已将申购单 {doc} 派发至「{row.supplier_name}」，请登录系统转为送货单并安排送货。",
+        )
+    elif event == "received":
+        send_mail_async(
+            req_emails,
+            f"[JQ物资] 申购单物资已到货入库：{doc}",
+            f"您的申购单 {doc} 已办理入库记账（当前状态：{row.status}）。",
+        )
+
+
 def register(app, dep):
     @app.get("/api/notifications")
     def list_notifications(user: dep):
@@ -308,7 +395,137 @@ def register(app, dep):
                                 }
                             )
 
-            # 2. Expiry inventory alerts scoped by user's balance visibility
+            # 2. Purchase requisition todos
+            if (
+                any(
+                    can(user, a)
+                    for a in ("purchase", "purchase_approve", "purchase_final", "items")
+                )
+                or has_receive(user)
+                or can(user, "deliver")
+            ):
+                from .purchases import can_decide_temp, can_final_approve, can_first_approve
+
+                p_rows = db.execute(
+                    select(purchases)
+                    .where(
+                        purchases.c.status.in_(
+                            ["待初审", "待终审", "已驳回", "已批准", "部分入库"]
+                        )
+                    )
+                    .order_by(purchases.c.id.desc())
+                ).all()
+                p_map: dict[int, list] = {r.id: [] for r in p_rows}
+                if p_rows:
+                    for pl in db.execute(
+                        select(purchase_lines)
+                        .where(purchase_lines.c.purchase_id.in_(p_map.keys()))
+                        .order_by(purchase_lines.c.id)
+                    ):
+                        p_map[pl.purchase_id].append(pl)
+                for p in p_rows:
+                    plines = p_map[p.id]
+                    if p.status == "待初审" and can_first_approve(db, user, p):
+                        items_out.append(
+                            {
+                                "id": f"pur-first-{p.id}",
+                                "type": "待主管初审",
+                                "level": "info",
+                                "title": f"申购待初审 · {p.document}",
+                                "detail": f"共 {len(plines)} 项明细 · 紧急度：{p.urgency}",
+                                "time": p.created.isoformat(timespec="seconds"),
+                                "target": "purchases",
+                                "ref_id": p.id,
+                            }
+                        )
+                    elif p.status == "待终审" and can_final_approve(user, p):
+                        items_out.append(
+                            {
+                                "id": f"pur-final-{p.id}",
+                                "type": "待终审",
+                                "level": "urgent",
+                                "title": f"超阈值申购待终审 · {p.document}",
+                                "detail": f"已通过初审，请财务/总经理终审",
+                                "time": (p.first_approved_at or p.created).isoformat(timespec="seconds"),
+                                "target": "purchases",
+                                "ref_id": p.id,
+                            }
+                        )
+                    elif p.status == "已驳回" and p.requester_id == user["id"]:
+                        items_out.append(
+                            {
+                                "id": f"pur-rej-{p.id}",
+                                "type": "申购被驳回",
+                                "level": "warn",
+                                "title": f"申购单已驳回 · {p.document}",
+                                "detail": p.reject_reason or "请修改后重新提交",
+                                "time": p.created.isoformat(timespec="seconds"),
+                                "target": "purchases",
+                                "ref_id": p.id,
+                            }
+                        )
+                    if (
+                        p.status in ("待初审", "待终审", "已批准", "部分入库")
+                        and any(l.stock_decision == "pending" for l in plines)
+                        and can_decide_temp(user, "skip")
+                    ):
+                        items_out.append(
+                            {
+                                "id": f"pur-temp-{p.id}",
+                                "type": "临时品名待决策",
+                                "level": "warn",
+                                "title": f"临时品名待决定是否入库 · {p.document}",
+                                "detail": "请建档入库或标记为不入库",
+                                "time": p.created.isoformat(timespec="seconds"),
+                                "target": "purchases",
+                                "ref_id": p.id,
+                            }
+                        )
+                    has_rem = any(
+                        l.stock_decision == "stock"
+                        and l.item_id is not None
+                        and (l.approved_qty if l.approved_qty is not None else l.requested_qty) > l.received_qty
+                        for l in plines
+                    )
+                    if (
+                        p.status in ("已批准", "部分入库")
+                        and has_rem
+                        and can(user, "deliver")
+                        and p.supplier_dept_id is not None
+                        and user.get("department_id") == p.supplier_dept_id
+                    ):
+                        items_out.append(
+                            {
+                                "id": f"pur-sup-{p.id}",
+                                "type": "申购待送货",
+                                "level": "info",
+                                "title": f"待转为送货单 · {p.document}",
+                                "detail": f"单位已派发「{p.supplier_name}」，可一键生成送货单",
+                                "time": (p.final_approved_at or p.first_approved_at or p.created).isoformat(timespec="seconds"),
+                                "target": "purchases",
+                                "ref_id": p.id,
+                            }
+                        )
+                    elif (
+                        p.status in ("已批准", "部分入库")
+                        and has_rem
+                        and has_receive(user)
+                        and p.fulfill_mode != "supplier"
+                    ):
+                        items_out.append(
+                            {
+                                "id": f"pur-recv-{p.id}",
+                                "type": "申购待入库",
+                                "level": "info",
+                                "title": f"已批申购待采购入库 · {p.document}",
+                                "detail": "可派发供应商送货或直接转入库登记",
+                                "time": (p.final_approved_at or p.first_approved_at or p.created).isoformat(timespec="seconds"),
+                                "target": "purchases",
+                                "ref_id": p.id,
+                            }
+                        )
+
+            # 3. Expiry inventory alerts scoped by user's balance visibility
             visible_shelves = [
                 s.id
                 for s in db.execute(select(shelves))

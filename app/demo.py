@@ -19,6 +19,9 @@ from .db import (
     engine,
     entries,
     items,
+    purchase_lines,
+    purchase_settings,
+    purchases,
     roles,
     shelves,
     users,
@@ -102,8 +105,12 @@ def seed_deliveries_and_emails(db):
         ).first()
         print("已新增供应商演示账号 hotel_supplier（密码见 .local/宾馆演示账号.txt）")
 
-    if db.scalar(select(deliveries.c.id).where(deliveries.c.document == "HOTEL-SH-001")):
-        return
+    if not db.scalar(select(deliveries.c.id).where(deliveries.c.document == "HOTEL-SH-001")):
+        _seed_deliveries_only(db, sup_user)
+    seed_purchases(db)
+
+
+def _seed_deliveries_only(db, sup_user):
 
     items_by_code = {r.code: r for r in db.execute(select(items))}
     wh_fb = db.scalar(select(warehouses.c.id).where(warehouses.c.name == "示例 · 餐饮仓"))
@@ -242,6 +249,208 @@ def seed_deliveries_and_emails(db):
         ],
     )
     print("已补充酒店送货交接测试数据（HOTEL-SH-001 ~ 003）")
+
+
+def seed_purchases(db):
+    if not db.scalar(select(purchase_settings.c.id)):
+        db.execute(purchase_settings.insert().values(final_threshold=Decimal("2000.00")))
+
+    role_upgrades = {
+        "示例 · 库管员": {"purchase"},
+        "示例 · 客房领班": {"purchase", "purchase_approve"},
+        "示例 · 部门员工": {"purchase"},
+        "示例 · 财务核算": {"catalog", "purchase_final"},
+    }
+    for rname, extra in role_upgrades.items():
+        r = db.execute(select(roles).where(roles.c.name == rname)).first()
+        if r and not extra <= set(r.actions or []):
+            merged = list(dict.fromkeys([*(r.actions or []), *extra]))
+            db.execute(roles.update().where(roles.c.id == r.id).values(actions=merged))
+
+    mgr_role_id = db.scalar(select(roles.c.id).where(roles.c.name == "示例 · 部门主管"))
+    if not mgr_role_id:
+        mgr_role_id = db.execute(
+            roles.insert().values(
+                name="示例 · 部门主管",
+                actions=["catalog", "warehouse", "balances", "entries", "purchase", "purchase_approve"],
+            )
+        ).lastrowid
+
+    root_hotel_id = db.scalar(select(departments.c.id).where(departments.c.name == "示例 · 云栖宾馆"))
+    mgr_user = db.execute(select(users).where(users.c.username == "hotel_manager")).first()
+    if not mgr_user and root_hotel_id:
+        pw = secrets.token_urlsafe(15)
+        salt = secrets.token_hex(16)
+        mgr_uid = db.execute(
+            users.insert().values(
+                name="示例 · 周主管",
+                username="hotel_manager",
+                email="10086012@qq.com",
+                department_id=root_hotel_id,
+                role="member",
+                password=salt + ":" + derive(pw, salt),
+            )
+        ).lastrowid
+        db.execute(
+            assignments.insert().values(
+                user_id=mgr_uid,
+                role_id=mgr_role_id,
+                warehouse_id=None,
+                shelf_id=None,
+            )
+        )
+        file = Path(".local/宾馆演示账号.txt")
+        line = f"周主管（部门初审） hotel_manager   {pw}"
+        if file.exists():
+            with file.open("a") as out:
+                out.write("\n" + line)
+        else:
+            with file.open("x") as out:
+                file.chmod(0o600)
+                out.write("仅限本地试用 · 姓名 / 登录账号 / 密码\n" + line)
+        mgr_user = db.execute(select(users).where(users.c.id == mgr_uid)).first()
+
+    existing_sg1 = db.scalar(select(purchases.c.id).where(purchases.c.document == "HOTEL-SG-001"))
+    if existing_sg1:
+        db.execute(
+            purchase_lines.update()
+            .where(
+                purchase_lines.c.purchase_id == existing_sg1,
+                purchase_lines.c.item_id.is_(None),
+                purchase_lines.c.temp_name == "",
+            )
+            .values(
+                temp_name="春节定制烫金迎宾卡",
+                temp_spec="15×10cm 铜版纸",
+                temp_unit="张",
+            )
+        )
+        return
+
+    items_by_code = {r.code: r for r in db.execute(select(items))}
+    chef = db.execute(select(users).where(users.c.username == "hotel_chef")).first()
+    linen = db.execute(select(users).where(users.c.username == "hotel_linen")).first()
+    front = db.execute(select(users).where(users.c.username == "hotel_front")).first()
+    food_dept_id = db.scalar(
+        select(departments.c.id).where(departments.c.name == "示例 · 食品配送")
+    )
+    if not (chef and linen and front and mgr_user and {"HOTEL-010", "HOTEL-013", "HOTEL-015", "HOTEL-018"} <= items_by_code.keys()):
+        return
+
+    now_dt = datetime.now().replace(microsecond=0)
+    sg1 = db.execute(
+        purchases.insert().values(
+            document="HOTEL-SG-001",
+            requester_id=front.id,
+            department_id=front.department_id,
+            urgency="常规",
+            needed_by=date.today() + timedelta(days=3),
+            reason="前厅接待饮水与临时定制迎宾卡采购",
+            status="待初审",
+            version=1,
+            threshold_snapshot=Decimal("2000.00"),
+            created=now_dt - timedelta(hours=2),
+        )
+    ).lastrowid
+    db.execute(
+        purchase_lines.insert(),
+        [
+            {
+                "purchase_id": sg1,
+                "item_id": items_by_code["HOTEL-018"].id,
+                "temp_name": "",
+                "temp_spec": "",
+                "temp_unit": "",
+                "stock_decision": "stock",
+                "requested_qty": Decimal("100"),
+                "est_cost": Decimal("1.10"),
+                "remark": "大堂吧备水",
+            },
+            {
+                "purchase_id": sg1,
+                "item_id": None,
+                "temp_name": "春节定制烫金迎宾卡",
+                "temp_spec": "15×10cm 铜版纸",
+                "temp_unit": "张",
+                "stock_decision": "pending",
+                "requested_qty": Decimal("300"),
+                "est_cost": Decimal("1.80"),
+                "remark": "临时印刷品，待管理员决定是否建档入库",
+            },
+        ],
+    )
+    sg2 = db.execute(
+        purchases.insert().values(
+            document="HOTEL-SG-002",
+            requester_id=linen.id,
+            department_id=linen.department_id,
+            urgency="紧急",
+            needed_by=date.today() + timedelta(days=2),
+            reason="节前满房预备：补充纯棉床单与浴巾（金额超 2000 元终审阈值）",
+            status="待终审",
+            version=1,
+            threshold_snapshot=Decimal("2000.00"),
+            first_approver_id=mgr_user.id,
+            first_approved_at=now_dt - timedelta(hours=3),
+            first_comment="房态紧张，情况属实，建议尽快终审",
+            created=now_dt - timedelta(hours=5),
+        )
+    ).lastrowid
+    db.execute(
+        purchase_lines.insert(),
+        [
+            {
+                "purchase_id": sg2,
+                "item_id": items_by_code["HOTEL-010"].id,
+                "stock_decision": "stock",
+                "requested_qty": Decimal("30"),
+                "approved_qty": Decimal("30"),
+                "est_cost": Decimal("78.00"),
+                "remark": "大床房布草补足",
+            },
+            {
+                "purchase_id": sg2,
+                "item_id": items_by_code["HOTEL-013"].id,
+                "stock_decision": "stock",
+                "requested_qty": Decimal("25"),
+                "approved_qty": Decimal("25"),
+                "est_cost": Decimal("46.80"),
+                "remark": "",
+            },
+        ],
+    )
+    sg3 = db.execute(
+        purchases.insert().values(
+            document="HOTEL-SG-003",
+            requester_id=chef.id,
+            department_id=chef.department_id,
+            urgency="常规",
+            needed_by=date.today() + timedelta(days=1),
+            reason="早餐牛奶补货（已批准并派发供应商，支持转送货或直接入库）",
+            status="已批准",
+            version=1,
+            threshold_snapshot=Decimal("2000.00"),
+            first_approver_id=mgr_user.id,
+            first_approved_at=now_dt - timedelta(hours=6),
+            first_comment="同意采购",
+            fulfill_mode="supplier",
+            supplier_dept_id=food_dept_id,
+            supplier_name="示例 · 食品配送",
+            created=now_dt - timedelta(hours=8),
+        )
+    ).lastrowid
+    db.execute(
+        purchase_lines.insert().values(
+            purchase_id=sg3,
+            item_id=items_by_code["HOTEL-015"].id,
+            stock_decision="stock",
+            requested_qty=Decimal("160"),
+            approved_qty=Decimal("160"),
+            est_cost=Decimal("3.20"),
+            remark="请分批冷链配送",
+        )
+    )
+    print("已补充酒店申购测试数据（HOTEL-SG-001 ~ 003）")
 
 
 def seed(db):

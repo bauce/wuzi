@@ -451,7 +451,7 @@ const tree = computed(() => ({
         </template>
       </span>
     </div>
-    <div class="scroll" v-if="currentRows.length" tabindex="0" role="region" aria-label="节点库存明细">
+    <div class="scroll card-table" v-if="currentRows.length" tabindex="0" role="region" aria-label="节点库存明细">
       <table>
           <thead>
           <tr>
@@ -464,10 +464,15 @@ const tree = computed(() => ({
         </thead>
         <tbody>
           <tr v-for="r in currentRows.slice((page - 1) * 15, page * 15)" :key="r.id">
-            <td v-for="(_, k) in columns" :key="k">
-              {{ r[k] || "—" }}
-            </td>
-            <td>
+            <template v-for="(title, k, idx) in columns" :key="k">
+              <th v-if="idx === 0" scope="row">
+                {{ r[k] || "—" }}
+              </th>
+              <td v-else :data-label="title">
+                {{ r[k] || "—" }}
+              </td>
+            </template>
+            <td data-label="效期状态">
               <span v-if="r.expiryStatus === 'expired'" class="tag-exp">
                 已过期 {{ Math.abs(r.daysLeft) }} 天
               </span>
@@ -477,7 +482,7 @@ const tree = computed(() => ({
               <span v-else-if="r.expiry" class="on">正常</span>
               <span v-else>—</span>
             </td>
-            <td class="actions">
+            <td class="actions" data-label="操作">
               <button type="button" @click="emit('detail', r)">详情</button>
             </td>
           </tr>

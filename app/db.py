@@ -205,6 +205,7 @@ deliveries = table(
     ref("supplier_dept_id", "departments", True),
     field("supplier_name"),
     ref("supplier_user_id", "users"),
+    ref("purchase_id", "purchases", True),
     Column("status", String(24), nullable=False, server_default="待验收"),
     Column("version", BigInteger, nullable=False, server_default="1"),
     Column("delivered_at", DateTime, nullable=False),
@@ -234,6 +235,7 @@ delivery_lines = table(
         ForeignKey("deliveries.id", ondelete="CASCADE"),
         nullable=False,
     ),
+    ref("purchase_line_id", "purchase_lines", True),
     ref("item_id", "items"),
     Column("qty", Numeric(18, 4), nullable=False),
     Column("accepted_qty", Numeric(18, 4)),
@@ -247,6 +249,62 @@ delivery_lines = table(
 
 Index("ix_deliveries_status", deliveries.c.status)
 Index("ix_deliveries_time", deliveries.c.delivered_at)
+
+purchase_settings = table(
+    "purchase_settings",
+    Column("final_threshold", Numeric(18, 2), nullable=False, server_default="2000.00"),
+    Column("updated_at", DateTime, nullable=False, server_default=func.now()),
+    ref("updated_by", "users", True),
+)
+
+purchases = table(
+    "purchases",
+    field("document", unique=True),
+    ref("requester_id", "users"),
+    ref("department_id", "departments", True),
+    Column("urgency", String(16), nullable=False, server_default="常规"),
+    Column("needed_by", Date),
+    Column("reason", String(300), nullable=False, server_default=""),
+    Column("status", String(24), nullable=False, server_default="待初审"),
+    Column("version", BigInteger, nullable=False, server_default="1"),
+    Column("threshold_snapshot", Numeric(18, 2), nullable=False, server_default="2000.00"),
+    Column("reject_reason", String(300), nullable=False, server_default=""),
+    ref("first_approver_id", "users", True),
+    Column("first_approved_at", DateTime),
+    Column("first_comment", String(300), nullable=False, server_default=""),
+    ref("final_approver_id", "users", True),
+    Column("final_approved_at", DateTime),
+    Column("final_comment", String(300), nullable=False, server_default=""),
+    Column("fulfill_mode", String(24), nullable=False, server_default=""),
+    ref("supplier_dept_id", "departments", True),
+    Column("supplier_name", String(80), nullable=False, server_default=""),
+    Column("created", DateTime, nullable=False, server_default=func.now()),
+)
+
+purchase_lines = table(
+    "purchase_lines",
+    Column(
+        "purchase_id",
+        BigInteger,
+        ForeignKey("purchases.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    ref("item_id", "items", True),
+    Column("temp_name", String(120), nullable=False, server_default=""),
+    Column("temp_spec", String(120), nullable=False, server_default=""),
+    Column("temp_unit", String(16), nullable=False, server_default=""),
+    Column("stock_decision", String(24), nullable=False, server_default="stock"),
+    ref("decision_by", "users", True),
+    Column("decision_note", String(200), nullable=False, server_default=""),
+    Column("requested_qty", Numeric(18, 4), nullable=False),
+    Column("approved_qty", Numeric(18, 4)),
+    Column("est_cost", Numeric(18, 6), nullable=False, server_default="0"),
+    Column("received_qty", Numeric(18, 4), nullable=False, server_default="0"),
+    Column("remark", String(200), nullable=False, server_default=""),
+)
+
+Index("ix_purchases_status", purchases.c.status)
+Index("ix_purchases_created", purchases.c.created)
 
 mail_settings = table(
     "mail_settings",

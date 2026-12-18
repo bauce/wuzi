@@ -102,12 +102,12 @@ SET @dept_sup_fresh = (SELECT id FROM departments WHERE name = '鲜禾食品配�
 INSERT INTO roles (name, actions, active) VALUES
     (
         '总仓管理员',
-        JSON_ARRAY('warehouse', 'warehouse_edit', 'shelf_add', 'shelf_edit', 'balances', 'entries', 'amount', 'cost', 'openings', 'receive', 'issue', 'transfer_out', 'transfer_in', 'count', 'approve'),
+        JSON_ARRAY('warehouse', 'warehouse_edit', 'shelf_add', 'shelf_edit', 'balances', 'entries', 'amount', 'cost', 'openings', 'receive', 'issue', 'transfer_out', 'transfer_in', 'purchase', 'count', 'approve'),
         1
     ),
     (
         '分仓操作员',
-        JSON_ARRAY('warehouse', 'shelf_add', 'shelf_edit', 'balances', 'entries', 'openings', 'receive', 'issue', 'transfer_out', 'transfer_in', 'count'),
+        JSON_ARRAY('warehouse', 'shelf_add', 'shelf_edit', 'balances', 'entries', 'openings', 'receive', 'issue', 'transfer_out', 'transfer_in', 'purchase', 'count'),
         1
     ),
     (
@@ -117,7 +117,7 @@ INSERT INTO roles (name, actions, active) VALUES
     ),
     (
         '财务核算员',
-        JSON_ARRAY('catalog', 'warehouse', 'balances', 'entries', 'amount', 'cost', 'export'),
+        JSON_ARRAY('catalog', 'warehouse', 'balances', 'entries', 'amount', 'cost', 'purchase_final', 'export'),
         1
     ),
     (
@@ -127,12 +127,12 @@ INSERT INTO roles (name, actions, active) VALUES
     ),
     (
         '部门领班',
-        JSON_ARRAY('warehouse', 'balances', 'entries', 'apply', 'approve'),
+        JSON_ARRAY('catalog', 'warehouse', 'balances', 'entries', 'purchase', 'purchase_approve', 'apply', 'approve'),
         1
     ),
     (
         '普通员工',
-        JSON_ARRAY('balances', 'apply'),
+        JSON_ARRAY('catalog', 'balances', 'purchase', 'apply'),
         1
     ),
     (
@@ -486,7 +486,34 @@ INSERT INTO delivery_lines (delivery_id, item_id, qty, accepted_qty, cost, batch
     (@del_3, (SELECT id FROM items WHERE code = 'HT-023'), 120.0000, 120.0000, 1.050000, 'LOT-SUP-WTR-03', DATE_ADD(CURDATE(), INTERVAL 290 DAY), @wh_fb, @sh_fb_c04, '复核合格');
 
 -- -----------------------------------------------------------------------------
--- 10. 授权与系统管理审计日志（兼容前端授权日志页面格式）
+-- 10. 物资申购测试单（待初审含临时品名 / 超阈值待终审 / 已批准派发供应商）
+-- -----------------------------------------------------------------------------
+INSERT INTO purchase_settings (final_threshold)
+SELECT 2000.00 FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM purchase_settings);
+
+INSERT INTO purchases (document, requester_id, department_id, urgency, needed_by, reason, status, version, threshold_snapshot, created)
+VALUES ('SG-202612-001', @u_front, @dept_front, '常规', DATE_ADD(CURDATE(), INTERVAL 3 DAY), '前厅大堂吧补水与定制春节迎宾卡', '待初审', 1, 2000.00, DATE_SUB(NOW(), INTERVAL 2 HOUR));
+SET @sg_1 = LAST_INSERT_ID();
+INSERT INTO purchase_lines (purchase_id, item_id, temp_name, temp_spec, temp_unit, stock_decision, requested_qty, est_cost, remark) VALUES
+    (@sg_1, (SELECT id FROM items WHERE code = 'HT-023'), '', '', '', 'stock', 120.0000, 1.050000, '前厅饮用水'),
+    (@sg_1, NULL, '定制烫金迎宾卡', '15×10cm 铜版纸', '张', 'pending', 300.0000, 1.800000, '临时定制品，待管理员决定是否建档入库');
+
+INSERT INTO purchases (document, requester_id, department_id, urgency, needed_by, reason, status, version, threshold_snapshot, first_approver_id, first_approved_at, first_comment, created)
+VALUES ('SG-202612-002', @u_linen, @dept_linen, '紧急', DATE_ADD(CURDATE(), INTERVAL 2 DAY), '节前满房布草补充（超 2000 元终审阈值）', '待终审', 1, 2000.00, @admin_id, DATE_SUB(NOW(), INTERVAL 4 HOUR), '房态紧张，初审通过请财务终审', DATE_SUB(NOW(), INTERVAL 6 HOUR));
+SET @sg_2 = LAST_INSERT_ID();
+INSERT INTO purchase_lines (purchase_id, item_id, stock_decision, requested_qty, approved_qty, est_cost, remark) VALUES
+    (@sg_2, (SELECT id FROM items WHERE code = 'HT-010'), 'stock', 35.0000, 35.0000, 78.000000, '大床房床单补充'),
+    (@sg_2, (SELECT id FROM items WHERE code = 'HT-013'), 'stock', 20.0000, 20.0000, 46.800000, '');
+
+INSERT INTO purchases (document, requester_id, department_id, urgency, needed_by, reason, status, version, threshold_snapshot, first_approver_id, first_approved_at, first_comment, fulfill_mode, supplier_dept_id, supplier_name, created)
+VALUES ('SG-202612-003', @u_chef, @dept_chinese_fb, '常规', DATE_ADD(CURDATE(), INTERVAL 1 DAY), '早餐牛奶周期补货（已批准并派发供应商）', '已批准', 1, 2000.00, @admin_id, DATE_SUB(NOW(), INTERVAL 8 HOUR), '同意采购', 'supplier', @dept_sup_fresh, '鲜禾食品配送', DATE_SUB(NOW(), INTERVAL 10 HOUR));
+SET @sg_3 = LAST_INSERT_ID();
+INSERT INTO purchase_lines (purchase_id, item_id, stock_decision, requested_qty, approved_qty, est_cost, remark) VALUES
+    (@sg_3, (SELECT id FROM items WHERE code = 'HT-020'), 'stock', 160.0000, 160.0000, 3.150000, '请冷链送货');
+
+-- -----------------------------------------------------------------------------
+-- 11. 授权与系统管理审计日志（兼容前端授权日志页面格式）
 -- -----------------------------------------------------------------------------
 INSERT INTO access_log (actor, action, target, detail, created) VALUES
     (@admin_id, 'departments.add', CAST(@dept_hotel AS CHAR), JSON_OBJECT('name', '云栖大酒店', 'parent_id', @dept_hotel_root, 'active', true), DATE_SUB(NOW(), INTERVAL 20 DAY)),

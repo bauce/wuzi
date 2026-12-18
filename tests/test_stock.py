@@ -86,3 +86,64 @@ def test_stock():
         "amount" not in r and "cost" not in r
         for r in info["entries"] + info["balances"]
     )
+
+
+def test_category_edit_delete_and_item_recategorize():
+    assert engine.url.database == "jq_stock_test"
+    nonce = uuid4().hex[:8]
+    c = TestClient(app)
+    create_user("catadm" + nonce, "pw-" + nonce, "admin")
+    assert (
+        c.post("/api/login", json={"username": "catadm" + nonce, "password": "pw-" + nonce}).status_code
+        == 200
+    )
+
+    root_id = next(
+        r["id"] for r in c.get("/api/workspace").json()["categories"] if r["parent_id"] is None
+    )
+    a_id = c.post("/api/categories", json={"name": "一级A-" + nonce, "parent_id": root_id}).json()
+    b_id = c.post("/api/categories", json={"name": "一级B-" + nonce, "parent_id": root_id}).json()
+    sub_id = c.post("/api/categories", json={"name": "二级子-" + nonce, "parent_id": a_id}).json()
+    leaf_id = c.post("/api/categories", json={"name": "三级叶-" + nonce, "parent_id": sub_id}).json()
+
+    item_id = c.post(
+        "/api/items",
+        json={
+            "code": "CAT-" + nonce,
+            "name": "分级测试纸巾",
+            "spec": "200抽",
+            "unit": "盒",
+            "category_id": leaf_id,
+            "expiry_required": False,
+        },
+    ).json()
+
+    # Cannot delete root, non-empty child-bearing or item-bearing categories
+    assert c.post(f"/api/categories/{root_id}/delete", json={}).status_code == 422
+    assert c.post(f"/api/categories/{a_id}/delete", json={}).status_code == 409
+    assert c.post(f"/api/categories/{leaf_id}/delete", json={}).status_code == 409
+
+    # Cannot move parent into itself or descendant
+    assert (
+        c.post(f"/api/categories/{sub_id}", json={"name": "二级子-" + nonce, "parent_id": leaf_id}).status_code
+        == 422
+    )
+
+    # Move sub_id under b_id and rename -> leaf_id path cascades cleanly
+    upd = c.post(f"/api/categories/{sub_id}", json={"name": "改名子-" + nonce, "parent_id": b_id})
+    assert upd.status_code == 200, upd.text
+    cats = {r["id"]: r for r in c.get("/api/workspace").json()["categories"]}
+    assert cats[sub_id]["path"] == f"默认分类 / 一级B-{nonce} / 改名子-{nonce}"
+    assert cats[leaf_id]["path"] == f"默认分类 / 一级B-{nonce} / 改名子-{nonce} / 三级叶-{nonce}"
+
+    # Re-categorize item from leaf_id to b_id, then delete empty leaf_id and empty a_id
+    det = c.post(
+        f"/api/items/{item_id}/details",
+        json={"brand": "洁云", "model": "JY-200", "category_id": b_id},
+    )
+    assert det.status_code == 200, det.text
+    assert c.post(f"/api/categories/{leaf_id}/delete", json={}).status_code == 200
+    assert c.post(f"/api/categories/{a_id}/delete", json={}).status_code == 200
+    item_row = next(r for r in c.get("/api/workspace").json()["items"] if r["id"] == item_id)
+    assert item_row["category_id"] == b_id
+    assert item_row["brand"] == "洁云"
