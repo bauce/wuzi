@@ -381,18 +381,22 @@ async function api(path: string, body?: Row) {
         }
       : {},
   );
-  const json = await res.json();
   if (res.status === 401) {
     data.value = undefined;
     dialog.value = false;
     if (!body) return;
   }
-  if (!res.ok)
-    throw Error(
-      typeof json.detail === "string"
-        ? json.detail
-        : "请检查必填项、数字精度和日期",
-    );
+  const json = await res.json().catch(() => {
+    if (res.ok) throw Error("服务器响应格式异常，请刷新后重试");
+    return null;
+  });
+  if (!res.ok) {
+    if (typeof json?.detail === "string") throw Error(json.detail);
+    if (res.status >= 500)
+      throw Error(`服务暂时不可用（${res.status}），请检查后端服务和数据库连接`);
+    if (res.status === 401) throw Error("请重新登录");
+    throw Error("请检查必填项、数字精度和日期");
+  }
   return json;
 }
 async function run(fn: () => Promise<void>) {

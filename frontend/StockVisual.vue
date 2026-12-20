@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { Search, Refresh } from "@element-plus/icons-vue";
+import StockCanvas from "./StockCanvas.vue";
 import StockBranch from "./StockBranch.vue";
 
 type Row = Record<string, any>;
@@ -374,14 +375,14 @@ const tree = computed(() => ({
       </button>
     </div>
 
-    <div class="canvas" role="region" tabindex="0" aria-label="库存可视化结构">
-      <ul>
-        <StockBranch :node="treeData.root" :depth="0" :tree="tree" />
-      </ul>
-      <p v-if="!treeData.root.children.length && query.trim()">
-        未找到匹配的库存分支或物资
-      </p>
-    </div>
+    <StockCanvas :key="mode">
+      <StockBranch :node="treeData.root" :depth="0" :tree="tree" />
+      <template #empty>
+        <p v-if="!treeData.root.children.length && query.trim()">
+          未找到匹配的库存分支或物资
+        </p>
+      </template>
+    </StockCanvas>
 
     <div class="note">
       <span>进度条表示占总库存比重；点击任意节点联动下方分布与明细。</span>
@@ -528,21 +529,6 @@ const tree = computed(() => ({
 .tools > button {
   margin-left: 0;
 }
-.canvas {
-  overflow: auto;
-  max-height: 56vh;
-  border-block: 1px solid #e6eeeb;
-  background:
-    radial-gradient(#dae6e3 0.8px, transparent 1px) 0 0/16px 16px,
-    #f8fbfa;
-}
-.canvas > ul {
-  width: max-content;
-  min-width: 100%;
-  margin: 0;
-  padding: 25px 12px 32px;
-  list-style: none;
-}
 .note {
   padding: 12px 20px;
   color: #637e7a;
@@ -674,9 +660,6 @@ const tree = computed(() => ({
   margin: 0;
 }
 @media (max-width: 700px) {
-  .canvas > ul {
-    width: 100%;
-  }
   .tools .search {
     flex-basis: 100%;
     max-width: none;

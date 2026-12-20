@@ -1,16 +1,12 @@
 -- =============================================================================
 -- JQ 物资库存管理系统 - 生产初始化建表与基础数据脚本 (MySQL 8.0 / 8.4)
--- 对应 Alembic 迁移版本：c5e92a1f8b03 (head)
+-- 对应 Alembic 迁移版本：d6f2a38b9c04 (head)
 --
 -- 使用方式：
--- 1. 如需新建数据库与账号，可先由管理员执行下方注释语句（按需修改密码）：
---    CREATE DATABASE IF NOT EXISTS jq_stock
---      DEFAULT CHARACTER SET utf8mb4
---      DEFAULT COLLATE utf8mb4_0900_ai_ci;
---    CREATE USER IF NOT EXISTS 'jq_app'@'%' IDENTIFIED BY '请替换为强密码';
---    GRANT ALL PRIVILEGES ON jq_stock.* TO 'jq_app'@'%';
---    FLUSH PRIVILEGES;
--- 2. 连接目标库后执行本脚本：
+-- 1. 默认已在下方开启 CREATE DATABASE IF NOT EXISTS jq_stock、CREATE USER 与 USE jq_stock;，
+--    管理员可直接一键执行：
+--    mysql -h <host> -P 3306 -u root -p < sql/01_init_schema.sql
+-- 2. 如使用自定义库名或已有云数据库账号，请按需修改或注释第 18–24 行后执行：
 --    mysql -h <host> -P 3306 -u <user> -p <db_name> < sql/01_init_schema.sql
 -- =============================================================================
 
@@ -21,6 +17,7 @@ CREATE DATABASE IF NOT EXISTS jq_stock
 CREATE USER IF NOT EXISTS 'jq_app'@'%' IDENTIFIED BY 'HHOZF1Pz%utoze*8f';
 GRANT ALL PRIVILEGES ON jq_stock.* TO 'jq_app'@'%';
 FLUSH PRIVILEGES;
+USE jq_stock;
 
 
 SET NAMES utf8mb4;
