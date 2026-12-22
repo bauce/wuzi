@@ -940,9 +940,10 @@ function decisionLabel(d: string) {
   <!-- 申购详情 / 两级审批 / 临时品名入库决策 / 双路径履约弹窗 -->
   <ElDialog
     v-model="detailDialog"
+    class="purchase-detail-dialog"
     :title="detail ? `申购单详情 · ${detail.document} (v${detail.version})` : '申购详情'"
-    width="min(980px,96vw)"
-    top="4vh"
+    width="min(1280px,96vw)"
+    top="3vh"
     destroy-on-close
     :close-on-click-modal="false"
   >
@@ -995,8 +996,8 @@ function decisionLabel(d: string) {
         <span v-if="detail.final_comment"> · 意见：{{ detail.final_comment }}</span>
       </div>
 
-      <div class="scroll card-table" tabindex="0" role="region" aria-label="申购明细">
-        <table>
+      <div class="scroll card-table detail-scroll" tabindex="0" role="region" aria-label="申购明细">
+        <table class="detail-table">
           <thead>
             <tr>
               <th scope="col">物资 / 临时品名</th>
@@ -1563,16 +1564,41 @@ small {
 .steps-bar span.done { background: #dcfce7; color: #15803d; font-weight: 600; }
 .meta-box {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
   background: #f7fbfa;
   border: 1px solid #dfece9;
   border-radius: 10px;
-  padding: 12px 14px;
-  margin-bottom: 12px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
 }
-.meta-box span { display: block; font-size: 12px; color: #5b7876; }
-.meta-box b { color: #143b39; }
+.meta-box span { display: block; font-size: 12px; color: #5b7876; margin-bottom: 2px; }
+.meta-box b { color: #143b39; font-size: 14px; overflow-wrap: anywhere; }
+.detail-scroll {
+  max-height: 52vh;
+}
+.detail-table th,
+.detail-table td {
+  padding: 11px 12px;
+  font-size: 13.5px;
+}
+.detail-table tbody th[scope="row"] {
+  white-space: normal;
+  min-width: 190px;
+}
+.detail-table td.actions {
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .meta-box {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .meta-box {
+    grid-template-columns: 1fr;
+  }
+}
 .note-line,
 .approve-trail {
   margin: 6px 0;

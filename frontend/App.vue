@@ -10,6 +10,8 @@ import {
   OfficeBuilding as Building,
   Document,
   DocumentChecked,
+  Expand,
+  Fold,
   Monitor,
   Box,
   Collection,
@@ -79,6 +81,16 @@ const drawerEl = ref<HTMLDialogElement>();
 const drawerScrollerEl = ref<HTMLElement>();
 const drawerSheetEl = ref<HTMLElement>();
 const drawerOpen = ref(false);
+const asideCollapsed = ref(
+  typeof localStorage !== "undefined" &&
+    localStorage.getItem("jq-aside-collapsed") === "1",
+);
+function toggleAside() {
+  asideCollapsed.value = !asideCollapsed.value;
+  try {
+    localStorage.setItem("jq-aside-collapsed", asideCollapsed.value ? "1" : "0");
+  } catch {}
+}
 let notifTimer: number | undefined;
 let cleanupDrawer: (() => void) | undefined;
 
@@ -527,39 +539,59 @@ onBeforeUnmount(() => {
     </form>
   </div>
   <div v-else-if="data" class="shell">
-    <aside class="desktop-aside">
-      <div class="brand"><Box /> JQ 物资管理</div>
-      <nav>
+    <aside class="desktop-aside" :class="{ collapsed: asideCollapsed }">
+      <div class="brand" title="JQ 物资管理">
+        <Box />
+        <span class="brand-text">JQ 物资管理</span>
+      </div>
+      <nav aria-label="主导航">
         <template v-for="(n, i) in nav" :key="n.key">
           <button
             v-if="!system(n.key) && visible(n.key)"
             :class="{ active: key === n.key }"
+            :title="asideCollapsed ? n.title : undefined"
+            :aria-label="n.title"
             @click="go(i)"
           >
-            <component :is="n.icon" />{{ n.title }}
+            <component :is="n.icon" />
+            <span class="nav-label">{{ n.title }}</span>
           </button>
         </template>
-        <button
-          v-if="nav.some((n) => system(n.key) && visible(n.key))"
-          :aria-expanded="systemOpen"
-          @click="systemOpen = !systemOpen"
-        >
-          <Setting />系统管理<component
-            style="margin-left: auto; width: 14px"
-            :is="systemOpen ? ArrowDown : ArrowRight"
-          />
-        </button>
-        <div v-if="systemOpen" class="subnav">
-          <template v-for="(n, i) in nav" :key="n.key">
-            <button
-              v-if="system(n.key) && visible(n.key)"
-              :class="{ active: key === n.key }"
-              @click="go(i)"
-            >
-              <component :is="n.icon" />{{ n.title }}
-            </button></template
+        <template v-if="nav.some((n) => system(n.key) && visible(n.key))">
+          <div
+            v-if="asideCollapsed"
+            class="nav-sep"
+            role="separator"
+            aria-label="系统管理"
+          ></div>
+          <button
+            v-else
+            :aria-expanded="systemOpen"
+            @click="systemOpen = !systemOpen"
           >
-        </div>
+            <Setting />
+            <span class="nav-label">系统管理</span>
+            <component
+              class="nav-arrow"
+              style="margin-left: auto; width: 14px"
+              :is="systemOpen ? ArrowDown : ArrowRight"
+            />
+          </button>
+          <div v-if="asideCollapsed || systemOpen" class="subnav">
+            <template v-for="(n, i) in nav" :key="n.key">
+              <button
+                v-if="system(n.key) && visible(n.key)"
+                :class="{ active: key === n.key }"
+                :title="asideCollapsed ? n.title : undefined"
+                :aria-label="n.title"
+                @click="go(i)"
+              >
+                <component :is="n.icon" />
+                <span class="nav-label">{{ n.title }}</span>
+              </button>
+            </template>
+          </div>
+        </template>
       </nav>
     </aside>
     <main>
@@ -574,6 +606,17 @@ onBeforeUnmount(() => {
             @click="openDrawer"
           >
             <IconMenu />
+          </button>
+          <button
+            type="button"
+            class="aside-toggle"
+            :title="asideCollapsed ? '展开左侧菜单' : '收起左侧菜单'"
+            :aria-label="asideCollapsed ? '展开左侧菜单' : '收起左侧菜单'"
+            :aria-expanded="!asideCollapsed"
+            @click="toggleAside"
+          >
+            <Expand v-if="asideCollapsed" />
+            <Fold v-else />
           </button>
           <span class="mobile-title">{{ page.title }}</span>
           <span class="crumb"

@@ -44,6 +44,15 @@ const time = (r: Row) => (r.occurred || r.created).replace("T", " ");
 const doc = (r: Row) => r.document || "QC-" + r.id;
 const operator = (r: Row) =>
   r.operator ? r.operator + " (" + r.username + ")" : r.username;
+const operatorShort = (r: Row) => r.operator || r.username;
+const itemTitle = (r: Row) => {
+  const it = catalog.value.get(r.item_id);
+  return [it?.name, it?.spec].filter(Boolean).join(" · ");
+};
+const itemSub = (r: Row) => {
+  const it = catalog.value.get(r.item_id);
+  return [it?.code, it?.brand, it?.model].filter(Boolean).join(" · ");
+};
 const contains = (q: string, ...values: string[]) =>
   !q || values.join(" ").toLowerCase().includes(q.trim().toLowerCase());
 const logs = computed(() => {
@@ -202,27 +211,27 @@ async function submit() {
         结束日期不能早于起始日期
       </p>
       <div class="scroll card-table" tabindex="0" role="region" aria-label="物资流水">
-        <table>
+        <table class="entries-table">
           <thead>
             <tr>
-              <th>业务时间（北京）</th>
+              <th>时间</th>
               <th>类型</th>
               <th>物资 / 规格</th>
-              <th>变动数量</th>
+              <th class="num">变动数量</th>
               <th>库房 / 货架</th>
-              <th>领用人</th>
-              <th>经办人</th>
-              <th v-if="any('amount')">变动金额（元）</th>
-              <th v-if="any('cost')">单位成本</th>
+              <th>经办 / 领用</th>
+              <th v-if="any('amount') || any('cost')" class="num">金额 / 单价</th>
               <th>单号</th>
-              <th>批号</th>
-              <th>到期日</th>
+              <th>批号 / 到期</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="r in logs.slice((page - 1) * 20, page * 20)" :key="r.id">
-              <th scope="row">{{ time(r) }}</th>
-              <td data-label="类型">
+              <th scope="row" :title="`${time(r)}（北京）`" class="col-time">
+                <span>{{ time(r).slice(0, 10) }}</span>
+                <small>{{ time(r).slice(11, 16) }}</small>
+              </th>
+              <td data-label="类型" class="col-kind">
                 <span
                   :class="
                     ['移出', '移入'].includes(r.kind)
@@ -234,29 +243,40 @@ async function submit() {
                   >{{ r.kind }}</span
                 >
               </td>
-              <td data-label="物资 / 规格">
-                {{ catalog.get(r.item_id)?.name }} ·
-                {{ catalog.get(r.item_id)?.spec
-                }}<small>{{ [catalog.get(r.item_id)?.code,catalog.get(r.item_id)?.brand,catalog.get(r.item_id)?.model].filter(Boolean).join(' · ') }}</small>
+              <td data-label="物资 / 规格" class="col-item" :title="`${itemTitle(r)} ${itemSub(r)}`">
+                <div class="clip">{{ itemTitle(r) }}</div>
+                <small class="clip">{{ itemSub(r) }}</small>
               </td>
-              <td data-label="变动数量" :class="Number(r.qty) > 0 ? 'positive' : 'negative'">
+              <td data-label="变动数量" class="num" :class="Number(r.qty) > 0 ? 'positive' : 'negative'">
                 {{ Number(r.qty) > 0 ? "+" : "" }}{{ Number(r.qty) }}
                 {{ catalog.get(r.item_id)?.unit }}
               </td>
-              <td data-label="库房 / 货架">
-                {{ rooms.get(r.warehouse_id) }}<small>{{ r.location }}</small>
+              <td data-label="库房 / 货架" class="col-loc" :title="`${rooms.get(r.warehouse_id)} / ${r.location}`">
+                <div class="clip">{{ rooms.get(r.warehouse_id) }}</div>
+                <small class="clip">{{ r.location }}</small>
               </td>
-              <td data-label="领用人">{{ r.recipient || "—" }}</td>
-              <td data-label="经办人">{{ operator(r) }}</td>
-              <td v-if="any('amount')" data-label="变动金额">{{ r.amount ?? "—" }}</td>
-              <td v-if="any('cost')" data-label="单位成本">{{ r.cost ?? "—" }}</td>
-              <td data-label="单号">
-                <button class="link" @click="filters = { search: doc(r) }">
+              <td data-label="经办 / 领用" class="col-person" :title="`${operator(r)}${r.recipient ? ' / 领用：' + r.recipient : ''}`">
+                <div class="clip">{{ operatorShort(r) }}</div>
+                <small v-if="r.recipient" class="clip">领：{{ r.recipient }}</small>
+              </td>
+              <td v-if="any('amount') || any('cost')" data-label="金额 / 单价" class="num col-money">
+                <template v-if="any('amount')">
+                  <span>¥ {{ r.amount ?? "—" }}</span>
+                  <small v-if="any('cost')">单价 {{ r.cost ?? "—" }}</small>
+                </template>
+                <template v-else>
+                  <span>{{ r.cost ?? "—" }}</span>
+                </template>
+              </td>
+              <td data-label="单号" class="col-doc">
+                <button class="link doc-btn" :title="doc(r)" @click="filters = { search: doc(r) }">
                   {{ doc(r) }}
                 </button>
               </td>
-              <td data-label="批号">{{ r.batch || "—" }}</td>
-              <td data-label="到期日">{{ r.expiry || "—" }}</td>
+              <td data-label="批号 / 到期" class="col-batch" :title="`${r.batch || ''}${r.expiry ? ' 到期 ' + r.expiry : ''}`">
+                <div class="clip">{{ r.batch || "—" }}</div>
+                <small v-if="r.expiry" class="clip">至 {{ r.expiry }}</small>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -460,6 +480,83 @@ small {
 .amber {
   background: #fff2e3;
   color: #96510a;
+}
+.entries-table th,
+.entries-table td {
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.35;
+  vertical-align: middle;
+}
+.entries-table thead th {
+  font-size: 12.5px;
+}
+.entries-table tbody th[scope="row"] {
+  position: sticky;
+  inset-inline-start: 0;
+  background: white;
+  z-index: 1;
+}
+.entries-table tbody tr:hover th[scope="row"] {
+  background: #f2faf8;
+}
+.entries-table small {
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+.entries-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.entries-table .col-kind span {
+  font-size: 12px;
+  padding: 2px 7px;
+}
+.entries-table .col-item {
+  max-width: 215px;
+}
+.entries-table .col-loc {
+  max-width: 145px;
+}
+.entries-table .col-person {
+  max-width: 125px;
+}
+.entries-table .col-batch {
+  max-width: 140px;
+}
+.entries-table .clip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entries-table .doc-btn {
+  font-size: 12.5px;
+  max-width: 155px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+}
+@container (width < 600px) {
+  .entries-table .col-item,
+  .entries-table .col-loc,
+  .entries-table .col-person,
+  .entries-table .col-batch,
+  .entries-table .doc-btn {
+    max-width: none;
+  }
+  .entries-table .clip {
+    white-space: normal;
+  }
+  .entries-table .num {
+    text-align: right;
+  }
+  .entries-table tbody th[scope="row"] {
+    position: sticky;
+    inset-block-start: 0;
+    inset-inline-start: auto;
+    z-index: 2;
+  }
 }
 @media (max-width: 650px) {
   .movement,
