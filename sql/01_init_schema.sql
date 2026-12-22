@@ -3,7 +3,7 @@
 -- 对应 Alembic 迁移版本：d6f2a38b9c04 (head)
 --
 -- 使用方式：
--- 1. 默认已在下方开启 CREATE DATABASE IF NOT EXISTS jq_stock、CREATE USER 与 USE jq_stock;，
+-- 1. 默认已在下方开启 CREATE DATABASE IF NOT EXISTS mariadb、CREATE USER 与 USE mariadb;，
 --    管理员可直接一键执行：
 --    mysql -h <host> -P 3306 -u root -p < sql/01_init_schema.sql
 -- 2. 如使用自定义库名或已有云数据库账号，请按需修改或注释第 18–24 行后执行：
@@ -11,13 +11,13 @@
 -- =============================================================================
 
 
-CREATE DATABASE IF NOT EXISTS jq_stock
-    DEFAULT CHARACTER SET utf8mb4
-    DEFAULT COLLATE utf8mb4_0900_ai_ci;
-CREATE USER IF NOT EXISTS 'jq_app'@'%' IDENTIFIED BY 'HHOZF1Pz%utoze*8f';
-GRANT ALL PRIVILEGES ON jq_stock.* TO 'jq_app'@'%';
-FLUSH PRIVILEGES;
-USE jq_stock;
+-- CREATE DATABASE IF NOT EXISTS mariadb
+--     DEFAULT CHARACTER SET utf8mb4
+--     DEFAULT COLLATE utf8mb4_0900_ai_ci;
+-- CREATE USER IF NOT EXISTS 'jq_admin'@'%' IDENTIFIED BY 'HHOZF1Pz%utoze*8f';
+-- GRANT ALL PRIVILEGES ON mariadb.* TO 'jq_admin'@'%';
+-- FLUSH PRIVILEGES;
+USE mariadb;
 
 
 SET NAMES utf8mb4;

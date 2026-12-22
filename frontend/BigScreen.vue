@@ -12,7 +12,14 @@ const props = defineProps<{
   money: string;
 }>();
 
-const emit = defineEmits(["close", "reload", "detail"]);
+const emit = defineEmits(["close", "reload", "detail", "navigate"]);
+
+function jump(payload: Record<string, any>) {
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  }
+  emit("navigate", payload);
+}
 
 const rootEl = ref<HTMLElement>();
 const paused = ref(false);
@@ -236,7 +243,7 @@ function closeScreen() {
         <strong>{{ money }}</strong>
       </div>
       <div class="kpi warn">
-        <span>效期预警</span>
+        <span>有效期预警</span>
         <strong>{{ alerts.length }}</strong>
       </div>
     </section>
@@ -246,9 +253,19 @@ function closeScreen() {
       <section class="bs-card stream-card" aria-label="实时出入库动态">
         <div class="card-head">
           <h2>实时出入库动态流</h2>
-          <div class="flow-legend">
-            <span class="in-pill">入库 / 期初 / 移入 ({{ inboundCount }})</span>
-            <span class="out-pill">领用 / 移出 ({{ outboundCount }})</span>
+          <div class="card-head-right">
+            <div class="flow-legend">
+              <span class="in-pill">入库 / 期初 / 移入 ({{ inboundCount }})</span>
+              <span class="out-pill">领用 / 移出 ({{ outboundCount }})</span>
+            </div>
+            <button
+              v-if="any('entries')"
+              type="button"
+              class="card-detail-btn"
+              @click="jump({ target: 'flows' })"
+            >
+              详情 →
+            </button>
           </div>
         </div>
 
@@ -283,7 +300,12 @@ function closeScreen() {
                 is_in: Number(r.qty) > 0,
                 is_out: Number(r.qty) < 0,
                 fresh: freshIds.includes(r.id),
+                clickable: any('entries'),
               }"
+              @click="
+                any('entries') &&
+                  jump({ target: 'flows', search: r.document || 'QC-' + r.id })
+              "
             >
               <span class="kind-badge">{{ r.kind }}</span>
               <div class="feed-main">
@@ -309,15 +331,30 @@ function closeScreen() {
         </div>
       </section>
 
-      <!-- 右侧：分仓占比 & 效期雷达 -->
+      <!-- 右侧：分仓占比 & 有效期雷达 -->
       <div class="bs-side">
-        <section class="bs-card">
+        <section class="bs-card wh-card">
           <div class="card-head">
             <h2>分仓实时占比</h2>
-            <small>{{ warehouseStats.length }} 个库房</small>
+            <div class="card-head-right">
+              <small>{{ warehouseStats.length }} 个库房</small>
+              <button
+                type="button"
+                class="card-detail-btn"
+                @click="jump({ target: 'balances' })"
+              >
+                详情 →
+              </button>
+            </div>
           </div>
           <div class="wh-bars">
-            <div v-for="w in warehouseStats" :key="w.id" class="wh-row">
+            <button
+              type="button"
+              v-for="w in warehouseStats"
+              :key="w.id"
+              class="wh-row"
+              @click="jump({ target: 'balances', warehouseId: w.id })"
+            >
               <div class="wh-meta">
                 <b>{{ w.name }}</b>
                 <span>
@@ -331,19 +368,28 @@ function closeScreen() {
                   :style="{ width: Math.max(w.pct > 0 ? 4 : 0, w.pct) + '%' }"
                 />
               </div>
-            </div>
+            </button>
           </div>
         </section>
 
-        <section class="bs-card">
+        <section class="bs-card alert-card">
           <div class="card-head">
-            <h2>效期风险预警（30天内 / 已过期）</h2>
-            <small>{{ alerts.length }} 项</small>
+            <h2>有效期风险预警（30天内 / 已过期）</h2>
+            <div class="card-head-right">
+              <small>{{ alerts.length }} 项</small>
+              <button
+                type="button"
+                class="card-detail-btn"
+                @click="jump({ target: 'balances', health: 'risk' })"
+              >
+                详情 →
+              </button>
+            </div>
           </div>
           <div class="alert-list" v-if="alerts.length">
             <button
               type="button"
-              v-for="a in alerts.slice(0, 8)"
+              v-for="a in alerts"
               :key="a.id"
               class="alert-row"
               @click="emit('detail', a)"
@@ -353,7 +399,7 @@ function closeScreen() {
                 <small>{{ a.room }} / {{ a.location }} · 批号 {{ a.batch || "—" }}</small>
               </div>
               <span :class="a.days < 0 ? 'exp-tag' : 'near-tag'">
-                {{ a.days < 0 ? "已过期 " + Math.abs(a.days) + "天" : "余 " + a.days + "天" }}
+                {{ a.days < 0 ? "已过期 " + Math.abs(a.days) + "天" : "剩余 " + a.days + "天" }}
               </span>
             </button>
           </div>
@@ -481,10 +527,11 @@ function closeScreen() {
   min-height: 0;
 }
 .bs-side {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+  display: grid;
+  grid-template-rows: minmax(0, 0.98fr) minmax(0, 1.02fr);
+  gap: 14px;
   min-height: 0;
+  overflow: hidden;
 }
 .bs-card {
   background: rgba(255, 255, 255, 0.055);
@@ -507,6 +554,28 @@ function closeScreen() {
   margin: 0;
   font-size: 16px;
   color: white;
+}
+.card-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.card-detail-btn {
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 999px;
+  background: rgba(45, 212, 191, 0.14);
+  color: #5eead4;
+  border: 1px solid rgba(94, 234, 212, 0.35);
+  white-space: nowrap;
+  flex: none;
+}
+.card-detail-btn:hover {
+  background: rgba(45, 212, 191, 0.28);
+  color: #ffffff;
+  border-color: rgba(153, 246, 228, 0.65);
 }
 .card-head small {
   color: #98cbc4;
@@ -653,6 +722,13 @@ function closeScreen() {
   border: 1px solid rgba(255, 255, 255, 0.08);
   transition: transform 0.25s ease, background-color 0.25s ease, border-color 0.25s ease;
 }
+.feed-row.clickable {
+  cursor: pointer;
+}
+.feed-row.clickable:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(94, 234, 212, 0.32);
+}
 .feed-row.fresh {
   border-color: #34d399;
   background: rgba(16, 185, 129, 0.24);
@@ -715,14 +791,36 @@ function closeScreen() {
   transform: translateY(-10px);
 }
 .wh-bars {
-  display: grid;
-  gap: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(94, 234, 212, 0.35) transparent;
+  padding-right: 4px;
+}
+.wh-row {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid transparent;
+  color: inherit;
+  flex: none;
+}
+.wh-row:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(94, 234, 212, 0.3);
 }
 .wh-meta {
   display: flex;
   justify-content: space-between;
-  font-size: 13px;
-  margin-bottom: 4px;
+  font-size: 12px;
+  margin-bottom: 3px;
   gap: 8px;
 }
 .wh-meta b {
@@ -733,7 +831,7 @@ function closeScreen() {
   font-variant-numeric: tabular-nums;
 }
 .wh-track {
-  height: 8px;
+  height: 5px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.1);
   overflow: hidden;
@@ -745,9 +843,15 @@ function closeScreen() {
   transition: width 0.35s ease;
 }
 .alert-list {
-  display: grid;
-  gap: 8px;
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(94, 234, 212, 0.35) transparent;
+  padding-right: 4px;
 }
 .alert-row {
   display: flex;
@@ -760,6 +864,7 @@ function closeScreen() {
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.08);
   color: white;
+  flex: none;
 }
 .alert-row:hover {
   background: rgba(255, 255, 255, 0.12);
@@ -796,6 +901,11 @@ function closeScreen() {
 @media (max-width: 960px) {
   .bs-grid {
     grid-template-columns: 1fr;
+  }
+  .bs-side {
+    display: flex;
+    flex-direction: column;
+    overflow: visible;
   }
 }
 </style>

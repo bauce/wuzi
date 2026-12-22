@@ -6,6 +6,7 @@ import StockBranch from "./StockBranch.vue";
 
 type Row = Record<string, any>;
 
+type HealthFilter = "all" | "normal" | "risk" | "near" | "expired";
 const props = defineProps<{
   data: Row;
   available: Row[];
@@ -13,13 +14,14 @@ const props = defineProps<{
   can: (a: string, w?: number, s?: number) => boolean;
   any: (a: string) => boolean;
   columns: Record<string, string>;
+  focus?: { warehouseId?: number; health?: HealthFilter; ts: number } | null;
 }>();
 
-const emit = defineEmits(["reload", "detail"]);
+const emit = defineEmits(["reload", "detail", "focused"]);
 
 const mode = ref<"warehouse" | "category">("warehouse");
 const query = ref("");
-const health = ref<"all" | "normal" | "near" | "expired">("all");
+const health = ref<HealthFilter>("all");
 const selectedKey = ref("root");
 const collapsed = ref(new Set<string>());
 const page = ref(1);
@@ -254,6 +256,11 @@ const currentEntry = computed(
 const currentRows = computed(() => {
   const base = currentEntry.value.rows;
   if (health.value === "all") return base;
+  if (health.value === "risk") {
+    return base.filter(
+      (r) => r.expiryStatus === "near" || r.expiryStatus === "expired",
+    );
+  }
   return base.filter((r) => r.expiryStatus === health.value);
 });
 
@@ -289,11 +296,14 @@ const distribution = computed(() => {
 
 const healthCounts = computed(() => {
   const base = currentEntry.value.rows;
+  const near = base.filter((r) => r.expiryStatus === "near").length;
+  const expired = base.filter((r) => r.expiryStatus === "expired").length;
   return {
     all: base.length,
     normal: base.filter((r) => r.expiryStatus === "normal").length,
-    near: base.filter((r) => r.expiryStatus === "near").length,
-    expired: base.filter((r) => r.expiryStatus === "expired").length,
+    risk: near + expired,
+    near,
+    expired,
   };
 });
 
@@ -326,6 +336,20 @@ function collapseToTop() {
 watch([query, health], () => {
   page.value = 1;
 });
+watch(
+  () => props.focus,
+  (f) => {
+    if (!f) return;
+    mode.value = "warehouse";
+    query.value = "";
+    collapsed.value.clear();
+    selectedKey.value = f.warehouseId ? "wh-" + f.warehouseId : "root";
+    health.value = f.health ?? "all";
+    page.value = 1;
+    emit("focused");
+  },
+  { immediate: true },
+);
 
 const tree = computed(() => ({
   selected: selectedKey.value,
@@ -392,6 +416,7 @@ const tree = computed(() => ({
           v-for="p in [
             { k: 'all', label: '全部', n: healthCounts.all },
             { k: 'normal', label: '效期正常', n: healthCounts.normal },
+            { k: 'risk', label: '临期/已过期', n: healthCounts.risk },
             { k: 'near', label: '30天内临期', n: healthCounts.near },
             { k: 'expired', label: '已过期', n: healthCounts.expired },
           ]"
@@ -555,6 +580,11 @@ const tree = computed(() => ({
   background: #067566;
   color: white;
   border-color: #067566;
+}
+.pill.risk:not(.active) {
+  background: #fff3e8;
+  color: #b45309;
+  border-color: #f4cfa4;
 }
 .pill.near:not(.active) {
   background: #fef7ea;

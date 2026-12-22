@@ -85,6 +85,12 @@ const notifications = ref<Row>({ count: 0, items: [] });
 const notifOpen = ref(false);
 const focusDeliveryId = ref<number | null>(null);
 const focusPurchaseId = ref<number | null>(null);
+const focusStock = ref<{
+  warehouseId?: number;
+  health?: "all" | "normal" | "risk" | "near" | "expired";
+  ts: number;
+} | null>(null);
+const focusFlow = ref<{ search?: string; ts: number } | null>(null);
 const viewportW = ref(typeof window !== "undefined" ? window.innerWidth : 1200);
 const drawerEl = ref<HTMLDialogElement>();
 const drawerScrollerEl = ref<HTMLElement>();
@@ -377,6 +383,26 @@ function jumpToDelivery(id: number) {
   const idx = nav.findIndex((n) => n.key === "deliveries");
   if (idx >= 0) go(idx);
   focusDeliveryId.value = id;
+}
+function handleBigScreenNavigate(payload: {
+  target: "flows" | "balances";
+  search?: string;
+  warehouseId?: number;
+  health?: "all" | "normal" | "risk" | "near" | "expired";
+}) {
+  bigScreen.value = false;
+  const idx = nav.findIndex((n) => n.key === payload.target);
+  if (idx >= 0 && visible(payload.target)) go(idx);
+  if (payload.target === "flows") {
+    focusFlow.value = { search: payload.search, ts: Date.now() };
+  } else if (payload.target === "balances") {
+    balanceView.value = "visual";
+    focusStock.value = {
+      warehouseId: payload.warehouseId,
+      health: payload.health,
+      ts: Date.now(),
+    };
+  }
 }
 async function silentReload() {
   try {
@@ -742,6 +768,8 @@ onBeforeUnmount(() => {
           :data="data"
           :can="can"
           :api="api"
+          :focus="focusFlow"
+          @focused="focusFlow = null"
           @reload="run(load)"
           @opening="open"
         />
@@ -870,6 +898,8 @@ onBeforeUnmount(() => {
             :can="can"
             :any="any"
             :columns="columns"
+            :focus="focusStock"
+            @focused="focusStock = null"
             @reload="run(load)"
             @detail="openStockDetail"
           />
@@ -1152,6 +1182,7 @@ onBeforeUnmount(() => {
       :money="money"
       @close="bigScreen = false"
       @reload="silentReload"
+      @navigate="handleBigScreenNavigate"
       @detail="
         (r) => {
           bigScreen = false;

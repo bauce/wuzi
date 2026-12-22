@@ -8,8 +8,9 @@ const props = defineProps<{
   data: Row;
   can: (a: string, w?: number, s?: number) => boolean;
   api: (path: string, body?: Row) => Promise<any>;
+  focus?: { search?: string; ts: number } | null;
 }>();
-const emit = defineEmits(["reload", "opening"]);
+const emit = defineEmits(["reload", "opening", "focused"]);
 const any = (a: string) =>
   props.data.user.grants.some((g: Row) => g.actions.includes(a));
 const tabs = computed(() =>
@@ -99,6 +100,19 @@ watch(tab, reset, { immediate: true });
 watch(tabs, (v) => {
   if (!v.some((t) => t.key === tab.value)) tab.value = v[0]?.key;
 });
+watch(
+  () => props.focus,
+  (f) => {
+    if (!f) return;
+    if (any("entries")) {
+      tab.value = "entries";
+      filters.value = f.search ? { search: f.search } : {};
+      page.value = 1;
+    }
+    emit("focused");
+  },
+  { immediate: true },
+);
 function complete(document: string) {
   ElMessage.success("已入账 · " + document);
   emit("reload");
