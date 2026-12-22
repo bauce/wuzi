@@ -442,6 +442,71 @@ header {
   color: #0b7a6f;
   border-color: #b2dad2;
 }
+.install-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: #e6f6f3;
+  color: #0a6e63;
+  border: 1px solid #9fd8ce;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+}
+.install-btn svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.install-btn:hover {
+  background: #d4f0ea;
+  border-color: #0d9488;
+}
+.pwa-offline {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2000;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: #7c2d12;
+  color: #fff7ed;
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 6px 20px rgba(124, 45, 18, 0.28);
+  max-width: calc(100vw - 24px);
+  text-align: center;
+}
+.pwa-update {
+  position: fixed;
+  right: max(18px, env(safe-area-inset-right, 0px));
+  bottom: max(18px, env(safe-area-inset-bottom, 0px));
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #bfe0d8;
+  box-shadow: 0 10px 30px rgba(13, 62, 58, 0.16);
+  font-size: 13.5px;
+  color: #133b39;
+  font-weight: 500;
+}
+.pwa-update-actions {
+  display: flex;
+  gap: 8px;
+}
+.pwa-update-actions button {
+  padding: 6px 12px;
+  font-size: 13px;
+}
 .notif-btn {
   position: relative;
   width: 36px;
@@ -753,13 +818,21 @@ footer {
   header {
     padding: max(10px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px));
   }
-  .manual-link {
+  .manual-link,
+  .install-btn {
     width: 36px;
     padding: 0;
     justify-content: center;
   }
-  .manual-link span {
+  .manual-link span,
+  .install-btn span {
     display: none;
+  }
+  .pwa-update {
+    left: 12px;
+    right: 12px;
+    bottom: calc(var(--mobile-tabbar-h) + env(safe-area-inset-bottom, 0px) + 10px);
+    justify-content: space-between;
   }
   .user-chip {
     max-width: 120px;

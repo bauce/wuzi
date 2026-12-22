@@ -10,6 +10,7 @@ import {
   OfficeBuilding as Building,
   Document,
   DocumentChecked,
+  Download,
   Expand,
   Fold,
   Monitor,
@@ -39,6 +40,14 @@ import BigScreen from "./BigScreen.vue";
 import Deliveries from "./Deliveries.vue";
 import Purchases from "./Purchases.vue";
 import MailConfig from "./MailConfig.vue";
+import {
+  offline,
+  updateAvailable,
+  canInstall,
+  applyUpdate,
+  dismissUpdate,
+  promptInstall,
+} from "./pwa";
 type Row = Record<string, any>;
 const nav = [
   { key: "balances", title: "库存总览", icon: Box, action: "录入期初" },
@@ -430,6 +439,21 @@ async function load() {
   if (!notifTimer && data.value) {
     notifTimer = window.setInterval(fetchNotifications, 30000);
   }
+  const params = new URLSearchParams(window.location.search);
+  const shortcutTab = params.get("tab");
+  if (shortcutTab) {
+    const idx = nav.findIndex((n) => n.key === shortcutTab);
+    if (idx >= 0 && visible(shortcutTab)) {
+      go(idx);
+    }
+    params.delete("tab");
+    const qs = params.toString();
+    window.history.replaceState(
+      {},
+      "",
+      window.location.pathname + (qs ? `?${qs}` : "") + window.location.hash,
+    );
+  }
   if (!visible(key.value))
     go(
       Math.max(
@@ -626,6 +650,17 @@ onBeforeUnmount(() => {
           >
         </div>
         <div class="head-right">
+          <button
+            v-if="canInstall"
+            type="button"
+            class="install-btn"
+            title="安装到桌面或主屏幕"
+            aria-label="安装应用"
+            @click="promptInstall"
+          >
+            <Download />
+            <span>安装应用</span>
+          </button>
           <a
             class="manual-link"
             href="/api/manual"
@@ -1224,6 +1259,16 @@ onBeforeUnmount(() => {
         </nav>
       </div>
     </dialog>
+  </div>
+  <div v-if="offline" class="pwa-offline" role="status" aria-live="polite">
+    当前处于离线状态，恢复网络连接后可继续提交数据
+  </div>
+  <div v-if="updateAvailable" class="pwa-update" role="status" aria-live="polite">
+    <span>检测到新版本已就绪</span>
+    <div class="pwa-update-actions">
+      <button type="button" class="primary" @click="applyUpdate">立即更新</button>
+      <button type="button" @click="dismissUpdate">稍后</button>
+    </div>
   </div>
 </template>
 <style scoped>

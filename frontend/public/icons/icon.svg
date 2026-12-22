@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#14b8a6" />
+      <stop offset="55%" stop-color="#0d9488" />
+      <stop offset="100%" stop-color="#0a6b61" />
+    </linearGradient>
+    <linearGradient id="cubeTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#e3f6f3" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#bg)" />
+  <g transform="translate(256 256)">
+    <!-- Isometric warehouse box icon -->
+    <polygon points="0,-124 114,-62 0,0 -114,-62" fill="url(#cubeTop)" />
+    <polygon points="-114,-62 0,0 0,126 -114,64" fill="#d2f0ea" />
+    <polygon points="114,-62 0,0 0,126 114,64" fill="#9fdad0" />
+    <!-- Tape / shelf accent lines -->
+    <polygon points="-24,-111 24,-85 -22,-60 -70,-86" fill="#0d9488" opacity="0.22" />
+    <line x1="-88" y1="-2" x2="-24" y2="33" stroke="#0b7a6f" stroke-width="11" stroke-linecap="round" opacity="0.55" />
+    <line x1="-88" y1="30" x2="-40" y2="56" stroke="#0b7a6f" stroke-width="11" stroke-linecap="round" opacity="0.38" />
+    <circle cx="57" cy="34" r="24" fill="#0b7a6f" opacity="0.88" />
+    <path d="M47,34 L54,41 L68,26" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+</svg>

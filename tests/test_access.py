@@ -180,3 +180,38 @@ def test_manual_pdf_auth_and_headers():
     dl = c.get("/api/manual?download=true")
     assert dl.status_code == 200
     assert "attachment" in dl.headers.get("content-disposition", "")
+
+
+def test_pwa_assets_and_headers():
+    c = TestClient(app)
+    mf = c.get("/manifest.webmanifest")
+    assert mf.status_code == 200
+    assert "application/manifest+json" in mf.headers.get("content-type", "")
+    assert "no-cache" in mf.headers.get("cache-control", "")
+    manifest = mf.json()
+    assert manifest["display"] == "standalone"
+    assert manifest["start_url"] == "/"
+    purposes = {(ic.get("sizes"), ic.get("purpose")) for ic in manifest["icons"]}
+    assert ("192x192", "any") in purposes
+    assert ("512x512", "any") in purposes
+    assert ("512x512", "maskable") in purposes
+
+    sw = c.get("/sw.js")
+    assert sw.status_code == 200
+    assert "javascript" in sw.headers.get("content-type", "")
+    assert "no-cache" in sw.headers.get("cache-control", "")
+    assert sw.headers.get("service-worker-allowed") == "/"
+    assert "__PWA_CACHE__" not in sw.text
+    assert "__PWA_PRECACHE__" not in sw.text
+    assert "jq-stock-" in sw.text
+
+    for path in (
+        "/offline.html",
+        "/icons/icon.svg",
+        "/icons/icon-192.png",
+        "/icons/icon-512.png",
+        "/icons/icon-maskable-512.png",
+        "/icons/apple-touch-icon.png",
+    ):
+        r = c.get(path)
+        assert r.status_code == 200, f"missing PWA asset: {path}"

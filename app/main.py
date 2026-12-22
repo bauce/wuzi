@@ -496,5 +496,35 @@ def health():
         return JSONResponse({"status": "error"}, 503)
 
 
+DIST_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+
+
+@app.get("/sw.js")
+def service_worker():
+    sw = DIST_DIR / "sw.js"
+    if not sw.is_file():
+        raise HTTPException(404, "sw.js not found")
+    return FileResponse(
+        sw,
+        media_type="application/javascript",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Service-Worker-Allowed": "/",
+        },
+    )
+
+
+@app.get("/manifest.webmanifest")
+def web_manifest():
+    mf = DIST_DIR / "manifest.webmanifest"
+    if not mf.is_file():
+        raise HTTPException(404, "manifest.webmanifest not found")
+    return FileResponse(
+        mf,
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
 if os.path.isdir("frontend/dist"):
     app.mount("/", StaticFiles(directory="frontend/dist", html=True))
