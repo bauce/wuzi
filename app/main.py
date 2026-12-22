@@ -3,12 +3,13 @@ import os
 import secrets
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
@@ -460,6 +461,28 @@ def workspace(user: Annotated[dict, Depends(current)]):
             threshold if threshold is not None else Decimal("2000.00")
         )
         return result
+
+
+MANUAL_PDF = Path(__file__).resolve().parent.parent / "docs" / "USER_MANUAL.pdf"
+
+
+@app.get("/api/manual")
+def get_manual(user: Annotated[dict, Depends(current)], download: bool = False):
+    """Serve the PDF user manual to authenticated users."""
+    if not MANUAL_PDF.is_file():
+        raise HTTPException(404, "用户手册暂未生成")
+    disposition = "attachment" if download else "inline"
+    encoded = "JQ%E7%89%A9%E8%B5%84%E5%BA%93%E5%AD%98%E7%AE%A1%E7%90%86%E7%B3%BB%E7%BB%9F-%E7%94%A8%E6%88%B7%E4%BD%BF%E7%94%A8%E6%89%8B%E5%86%8C.pdf"
+    return FileResponse(
+        MANUAL_PDF,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": (
+                f'{disposition}; filename="JQ-User-Manual.pdf"; filename*=UTF-8\'\'{encoded}'
+            ),
+            "Cache-Control": "private, max-age=3600",
+        },
+    )
 
 
 @app.get("/api/health")

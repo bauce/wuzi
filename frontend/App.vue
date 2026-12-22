@@ -14,6 +14,7 @@ import {
   Box,
   Collection,
   OfficeBuilding,
+  Reading,
   Tickets,
   Setting,
   ShoppingCart,
@@ -582,6 +583,17 @@ onBeforeUnmount(() => {
           >
         </div>
         <div class="head-right">
+          <a
+            class="manual-link"
+            href="/api/manual"
+            target="_blank"
+            rel="noopener"
+            title="查看用户使用手册（PDF）"
+            aria-label="查看用户使用手册（PDF）"
+          >
+            <Reading />
+            <span>使用手册</span>
+          </a>
           <ElPopover
             v-model:visible="notifOpen"
             placement="bottom-end"

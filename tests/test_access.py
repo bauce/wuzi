@@ -160,3 +160,23 @@ def test_short_password_and_qq_email():
     people = a.get("/api/workspace").json()["people"]
     row = next(p for p in people if p["id"] == uid)
     assert row["email"] == f"12345{n}@qq.com"
+
+
+def test_manual_pdf_auth_and_headers():
+    assert engine.url.database == "jq_stock_test"
+    n = uuid4().hex[:8]
+    unauth = TestClient(app)
+    assert unauth.get("/api/manual").status_code == 401
+
+    c = TestClient(app)
+    create_user("man_" + n, "pw-" + n, "viewer")
+    assert c.post("/api/login", json={"username": "man_" + n, "password": "pw-" + n}).status_code == 200
+    res = c.get("/api/manual")
+    assert res.status_code == 200
+    assert "application/pdf" in res.headers.get("content-type", "")
+    assert res.content.startswith(b"%PDF-")
+    assert "inline" in res.headers.get("content-disposition", "")
+
+    dl = c.get("/api/manual?download=true")
+    assert dl.status_code == 200
+    assert "attachment" in dl.headers.get("content-disposition", "")

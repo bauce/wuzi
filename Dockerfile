@@ -33,6 +33,7 @@ COPY app/ ./app/
 COPY migrations/ ./migrations/
 COPY alembic.ini docker-entrypoint.sh ./
 COPY sql/ ./sql/
+COPY docs/USER_MANUAL.pdf ./docs/USER_MANUAL.pdf
 COPY --from=frontend-builder /build/frontend/dist ./frontend/dist
 
 RUN useradd --create-home --shell /bin/sh appuser \
