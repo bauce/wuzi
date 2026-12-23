@@ -762,9 +762,9 @@ function decisionLabel(d: string) {
       <button v-if="canCreate" type="button" @click="downloadFile('/api/purchases/template', '低值易耗品申购表模板.xlsx')">
         <Download />模板
       </button>
-      <label v-if="canCreate" class="gen-btn" style="cursor:pointer;position:relative">
+      <label v-if="canCreate" class="gen-btn upload-btn">
         <Upload />导入申购表
-        <input type="file" accept=".xlsx,.xls,.csv" @change="onImportPurchase" style="position:absolute;inset:0;opacity:0;cursor:pointer" />
+        <input type="file" accept=".xlsx,.xls,.csv" @change="onImportPurchase" />
       </label>
       <button type="button" @click="exportPurchases">
         <Download />导出申购表{{ selectedIds.size ? ` (${selectedIds.size})` : "" }}
@@ -1713,9 +1713,36 @@ small {
   border: 1px solid #fcd34d;
   white-space: nowrap;
 }
+.upload-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 9px 14px;
+  margin: 0;
+  border-radius: 9px;
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: inherit;
+  line-height: inherit;
+}
+.upload-btn svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.upload-btn input[type="file"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  margin: 0;
+}
 .steps-bar {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 8px;
   margin-bottom: 14px;
 }

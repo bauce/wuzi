@@ -933,6 +933,7 @@ const treeProps = computed(() => ({
   align-items: center;
   gap: 5px;
   padding: 0 12px;
+  margin: 0;
   min-height: 36px;
   border-radius: 6px;
   border: 1px solid #c3ddd7;
@@ -941,9 +942,11 @@ const treeProps = computed(() => ({
   font-size: 13px;
   cursor: pointer;
   position: relative;
+  overflow: hidden;
+  white-space: nowrap;
 }
-.upload-pill input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.upload-pill svg { width: 15px; height: 15px; }
+.upload-pill input { position: absolute; inset: 0; opacity: 0; cursor: pointer; margin: 0; }
+.upload-pill svg { width: 16px; height: 16px; flex: none; }
 :deep(.card-table th),
 :deep(.card-table td) {
   padding: 11px 12px;

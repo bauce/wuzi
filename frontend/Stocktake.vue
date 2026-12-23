@@ -901,13 +901,16 @@ onMounted(() => {
   border: 1px solid #bfe0d8;
   border-radius: 6px;
   padding: 0 12px;
+  margin: 0;
   min-height: 36px;
   font-size: 13px;
   cursor: pointer;
   position: relative;
+  overflow: hidden;
+  white-space: nowrap;
 }
-.upload-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.upload-btn svg { width: 15px; height: 15px; }
+.upload-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; margin: 0; }
+.upload-btn svg { width: 16px; height: 16px; flex: none; }
 .draft-card {
   background: #f8fbfb;
   border: 1px solid #cfe0dd;
