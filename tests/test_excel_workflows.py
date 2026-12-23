@@ -49,6 +49,18 @@ def test_excel_workflows_end_to_end():
     # 2. Item template import & batch entry
     it_tpl = adm.get("/api/items/template")
     assert it_tpl.status_code == 200
+    wb_tpl = load_workbook(BytesIO(it_tpl.content))
+    ws_tpl = wb_tpl.active
+    assert ws_tpl["A1"].value == "序号"
+    assert ws_tpl["B1"].value == "名称"
+    assert ws_tpl["G1"].value == "部门"
+    assert ws_tpl["F2"].value == "=E2*0.9"
+    for row in ws_tpl.iter_rows(values_only=True):
+        for val in row:
+            text = str(val or "")
+            assert "品名表格" not in text
+            assert "2026年12月" not in text
+            assert "填写说明" not in text
     r_it_imp = adm.post(
         "/api/items/import?filename=items.xlsx",
         content=it_tpl.content,
@@ -56,6 +68,53 @@ def test_excel_workflows_end_to_end():
     )
     assert r_it_imp.status_code == 200, r_it_imp.text
     assert r_it_imp.json()["added"] + r_it_imp.json()["updated"] >= 3
+
+    # 2b. Auto-generated item codes
+    ws_cats = adm.get("/api/workspace").json()["categories"]
+    root_cat_id = next(c["id"] for c in ws_cats if c["parent_id"] is None)
+    office_cat_id = next(
+        (c["id"] for c in ws_cats if "办公" in c["path"]),
+        None,
+    )
+    if office_cat_id is None:
+        office_cat_id = post("categories", name=f"办公用品测试-{n}", parent_id=root_cat_id)
+    next_default = adm.get(f"/api/items/next-code?category_id={root_cat_id}")
+    assert next_default.status_code == 200, next_default.text
+    assert next_default.json()["code"].startswith("WZ-")
+    next_office = adm.get(f"/api/items/next-code?category_id={office_cat_id}")
+    assert next_office.status_code == 200, next_office.text
+    assert next_office.json()["code"].startswith("BG-")
+
+    auto_id_1 = post(
+        "items",
+        code="",
+        name=f"自动编码1-{n}",
+        spec="默认规格",
+        unit="个",
+        category_id=root_cat_id,
+    )
+    auto_id_2 = post(
+        "items",
+        name=f"自动编码2-{n}",
+        spec="默认规格",
+        unit="个",
+        category_id=root_cat_id,
+    )
+    custom_code = f"CUS-{n}-1"
+    custom_id = post(
+        "items",
+        code=custom_code,
+        name=f"自定义编码-{n}",
+        spec="默认规格",
+        unit="个",
+        category_id=root_cat_id,
+    )
+    assert isinstance(auto_id_1, int) and isinstance(auto_id_2, int)
+    ws_items_map = {x["id"]: x for x in adm.get("/api/workspace").json()["items"]}
+    assert ws_items_map[auto_id_1]["code"].startswith("WZ-")
+    assert ws_items_map[auto_id_2]["code"].startswith("WZ-")
+    assert ws_items_map[auto_id_1]["code"] != ws_items_map[auto_id_2]["code"]
+    assert ws_items_map[custom_id]["code"] == custom_code
 
     r_batch = post(
         "items/batch",
@@ -75,6 +134,11 @@ def test_excel_workflows_end_to_end():
     assert it_exp.status_code == 200
     wb_it = load_workbook(BytesIO(it_exp.content))
     assert wb_it.sheetnames[0] == "基础信息表"
+    assert wb_it.active["A1"].value == "序号"
+    assert wb_it.active["B1"].value == "名称"
+    for row in wb_it.active.iter_rows(values_only=True):
+        for val in row:
+            assert "品名表格" not in str(val or "")
 
     # Also test importing user's uploaded 6-sheet .xls if present
     if TEMPLATE_XLS.is_file():

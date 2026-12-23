@@ -43,6 +43,24 @@ const catForm = ref<Row>({});
 
 const itemDialog = ref(false);
 const itemForm = ref<Row>({});
+const codeTouched = ref(false);
+let codeReqSeq = 0;
+
+async function fillNextItemCode(force = true) {
+  const seq = ++codeReqSeq;
+  try {
+    const res = await props.api(
+      `items/next-code?category_id=${itemForm.value.category_id || ""}`,
+    );
+    if (seq !== codeReqSeq) return;
+    if (force || !codeTouched.value) {
+      itemForm.value.code = res?.code || "";
+      if (force) codeTouched.value = false;
+    }
+  } catch (e) {
+    if (force) ElMessage.error((e as Error).message);
+  }
+}
 
 const detailDialog = ref(false);
 const detailForm = ref<Row>({});
@@ -405,7 +423,9 @@ function openCreateItem() {
     stock_status: "正常",
     note: "",
   };
+  codeTouched.value = false;
   itemDialog.value = true;
+  void fillNextItemCode(false);
 }
 
 async function saveItem() {
@@ -510,6 +530,9 @@ const treeProps = computed(() => ({
         <Upload />导入分类
         <input type="file" accept=".xlsx,.xls,.csv" @change="onImportCategories" :disabled="busy" />
       </label>
+      <button type="button" @click="downloadFile('/api/categories/template', '物资分类导入模板.xlsx')">
+        <Download />分类模板
+      </button>
       <button type="button" @click="downloadFile('/api/categories/export', '物资分类表.xlsx')">
         <Download />导出分类
       </button>
@@ -521,7 +544,7 @@ const treeProps = computed(() => ({
         <input type="file" accept=".xlsx,.xls,.csv" @change="onImportItems" :disabled="busy" />
       </label>
       <button type="button" @click="downloadFile('/api/items/template', '基础信息表导入模板.xlsx')">
-        <Download />下载模板
+        <Download />物品模板
       </button>
       <button
         type="button"
@@ -773,10 +796,32 @@ const treeProps = computed(() => ({
     :close-on-click-modal="false"
   >
     <form @submit.prevent="saveItem">
+      <label>
+        物资编码
+        <div class="input-with-btn">
+          <input
+            maxlength="80"
+            v-model="itemForm.code"
+            placeholder="留空保存时自动生成，或点击右侧生成"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            @input="codeTouched = true"
+          />
+          <button
+            type="button"
+            class="gen-btn"
+            :disabled="busy"
+            @click="fillNextItemCode(true)"
+          >
+            自动生成
+          </button>
+        </div>
+      </label>
       <div class="pair">
         <label>
-          物资编码
-          <input required maxlength="80" v-model="itemForm.code" />
+          物资名称
+          <input required maxlength="80" v-model="itemForm.name" />
         </label>
         <label>
           基本单位
@@ -788,10 +833,6 @@ const treeProps = computed(() => ({
           />
         </label>
       </div>
-      <label>
-        物资名称
-        <input required maxlength="80" v-model="itemForm.name" />
-      </label>
       <div class="pair">
         <label>品牌<input maxlength="80" v-model="itemForm.brand" /></label>
         <label>型号<input maxlength="80" v-model="itemForm.model" /></label>
@@ -802,7 +843,11 @@ const treeProps = computed(() => ({
       </label>
       <label>
         所属分类
-        <ElSelect v-model="itemForm.category_id" filterable>
+        <ElSelect
+          v-model="itemForm.category_id"
+          filterable
+          @change="if (!codeTouched) void fillNextItemCode(false);"
+        >
           <ElOption
             v-for="c in catList"
             :key="c.id"

@@ -79,7 +79,7 @@ class ProductDetails(Form):
 
 
 class Item(Named, ProductDetails):
-    code: Text
+    code: str = Field(default="", max_length=80)
     category_id: int
     spec: Text
     unit: str = Field(min_length=1, max_length=16)
@@ -335,7 +335,12 @@ def warehouse(form: Named, user: Annotated[dict, Depends(current)]):
 def item(form: Item, user: Annotated[dict, Depends(current)]):
     need(user, "items")
     with engine.begin() as db:
-        return db.execute(items.insert().values(**form.model_dump())).lastrowid
+        vals = form.model_dump()
+        if not vals["code"]:
+            vals["code"] = catalog_io.generate_next_item_code(
+                db, category_id=form.category_id, dept_name=form.dept_name
+            )
+        return db.execute(items.insert().values(**vals)).lastrowid
 
 
 @app.post("/api/items/{item_id}/details")

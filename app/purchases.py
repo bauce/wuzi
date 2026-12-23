@@ -10,6 +10,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
+from . import catalog_io
 from . import excel_engine as xe
 from . import flows
 from .access import can, check, log
@@ -1262,7 +1263,6 @@ def register(app, dep):
                 target_item_id = target_item.id
                 note = form.note or f"已关联正式档案：{target_item.code} {target_item.name}"
             else:
-                check(bool(form.code.strip()), "请填写正式物资编码", 422)
                 check(bool(form.name.strip()), "请填写物资名称", 422)
                 check(bool(form.spec.strip()), "请填写物资规格", 422)
                 check(bool(form.unit.strip()), "请填写基本单位", 422)
@@ -1277,16 +1277,19 @@ def register(app, dep):
                     "所属分类不存在",
                     422,
                 )
+                final_code = form.code.strip() or catalog_io.generate_next_item_code(
+                    db, category_id=cat_id
+                )
                 check(
                     not db.scalar(
-                        select(items.c.id).where(items.c.code == form.code.strip())
+                        select(items.c.id).where(items.c.code == final_code)
                     ),
                     "物资编码已存在",
                     409,
                 )
                 target_item_id = db.execute(
                     items.insert().values(
-                        code=form.code.strip(),
+                        code=final_code,
                         name=form.name.strip(),
                         spec=form.spec.strip(),
                         brand=form.brand.strip(),
@@ -1296,7 +1299,7 @@ def register(app, dep):
                         expiry_required=form.expiry_required,
                     )
                 ).lastrowid
-                note = form.note or f"已正式建档并入库：{form.code.strip()}"
+                note = form.note or f"已正式建档并入库：{final_code}"
 
             db.execute(
                 purchase_lines.update()

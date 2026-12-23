@@ -512,6 +512,17 @@ async function cancelPurchase(row: Row) {
   }
 }
 
+async function fillDecideCode() {
+  try {
+    const res = await props.api(
+      `items/next-code?category_id=${decideForm.value.category_id || ""}`,
+    );
+    decideForm.value.code = res?.code || "";
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+  }
+}
+
 function openDecide(line: Row) {
   decideTarget.value = line;
   const canArch = detail.value?.can_archive_temp;
@@ -1401,14 +1412,32 @@ function decisionLabel(d: string) {
       </div>
 
       <template v-if="decideMode === 'new'">
-        <div class="pair">
-          <label>物资编码 *<input v-model="decideForm.code" required maxlength="80" placeholder="例如：HOTEL-099" /></label>
-          <label>所属分类 *
-            <select v-model="decideForm.category_id" required>
-              <option v-for="c in catList" :key="c.id" :value="c.id">{{ c.path }}</option>
-            </select>
-          </label>
-        </div>
+        <label>
+          物资编码
+          <div class="input-with-btn">
+            <input
+              v-model="decideForm.code"
+              maxlength="80"
+              placeholder="留空自动生成"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+            />
+            <button
+              type="button"
+              class="gen-btn"
+              :disabled="busy"
+              @click="fillDecideCode"
+            >
+              自动生成
+            </button>
+          </div>
+        </label>
+        <label>所属分类 *
+          <select v-model="decideForm.category_id" required>
+            <option v-for="c in catList" :key="c.id" :value="c.id">{{ c.path }}</option>
+          </select>
+        </label>
         <div class="pair">
           <label>物资名称 *<input v-model="decideForm.name" required maxlength="80" /></label>
           <label>规格 *<input v-model="decideForm.spec" required maxlength="80" /></label>

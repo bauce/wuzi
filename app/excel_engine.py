@@ -874,15 +874,12 @@ def export_categories_sheet(cat_rows: list[dict], is_template: bool = False) -> 
     return wb.to_bytes()
 
 
-def export_base_materials(materials: list[dict], title: str = "2026年12月品名表格", is_template: bool = False) -> bytes:
+def export_base_materials(materials: list[dict], is_template: bool = False) -> bytes:
     """严格按 Sheet 6《基础信息表》导出"""
     wb = XlsxBuilder()
-    ws = wb.add_sheet("基础信息表", landscape=False, freeze_rows=2)
+    ws = wb.add_sheet("基础信息表", landscape=False, freeze_rows=1)
     ws.set_widths([8, 28, 28, 10, 12, 12, 20])
-    ws.set_cell(1, 1, title, 1)
-    ws.merge(1, 1, 1, 4)
-    ws.set_height(1, 30)
-    ws.set_row(2, ["序号", "名称", "品牌 规格", "单位", "折前定价", "折后价格", "部门"], style=6, height=24)
+    ws.set_row(1, ["序号", "名称", "品牌 规格", "单位", "折前定价", "折后价格", "部门"], style=6, height=24)
 
     if is_template:
         samples = [
@@ -890,16 +887,13 @@ def export_base_materials(materials: list[dict], title: str = "2026年12月品�
             [2, "示例-LED灯管", "三雄 18W", "根", 20, 17.0, "工程"],
             [3, "示例-白色纯棉毛巾", "40*40cm", "张", 6, 4.8, "餐厅"],
         ]
-        for idx, s in enumerate(samples, start=3):
+        for idx, s in enumerate(samples, start=2):
             ws.set_row(idx, s, style=[9, 8, 8, 9, 10, 10, 9], height=20)
             rate = 0.9 if "办公" in s[6] else (0.85 if "工程" in s[6] else 0.8)
             ws.set_cell(idx, 6, round(s[4] * rate, 2), 10, formula=f"E{idx}*{rate}")
-        ws.set_cell(7, 1, "填写说明：部门填「办公用品」默认9折、「工程/工程部」默认8.5折、其余部门默认8折；折后价格支持公式自动计算，也可手动填值。", 15)
-        ws.merge(7, 1, 7, 7)
-        ws.set_height(7, 26)
     else:
         for i, m in enumerate(materials, start=1):
-            r = i + 2
+            r = i + 1
             list_price = float(m.get("list_price") or m.get("discount_price") or 0)
             disc = float(m.get("discount_rate") or 1.0)
             price = float(m.get("discount_price") if m.get("discount_price") is not None else round(list_price * disc, 2))

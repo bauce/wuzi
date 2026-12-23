@@ -125,6 +125,28 @@ def _next_code(db, prefix: str, used_codes: set[str], seq_cache: dict[str, int])
     return candidate
 
 
+def generate_next_item_code(db, category_id: int | None = None, dept_name: str = "") -> str:
+    dept_hint = str(dept_name or "").strip()
+    if not dept_hint and category_id:
+        cat = db.execute(
+            select(categories.c.path, categories.c.name).where(categories.c.id == category_id)
+        ).first()
+        if cat:
+            dept_hint = cat.path or cat.name or ""
+    prefix, _, _ = resolve_dept_prefix_rate(dept_hint)
+    rows = db.execute(select(items.c.code).where(items.c.code.like(f"{prefix}-%"))).scalars().all()
+    used = {c for c in rows if c}
+    max_n = 0
+    for code in used:
+        m = re.search(r"-(\d+)$", code)
+        if m:
+            max_n = max(max_n, int(m.group(1)))
+    seq = max_n + 1
+    while f"{prefix}-{seq:03d}" in used:
+        seq += 1
+    return f"{prefix}-{seq:03d}"
+
+
 async def _read_upload_bytes(request: Request, max_mb: int = 10) -> bytes:
     raw = bytearray()
     async for chunk in request.stream():
@@ -406,6 +428,18 @@ def register(app, dep):
         raw = await _read_upload_bytes(request)
         return await run_in_threadpool(_import_categories_sync, raw, filename, user)
 
+    @app.get("/api/items/next-code")
+    def items_next_code(user: dep, category_id: int | None = None, dept_name: str = ""):
+        check(
+            can(user, "items")
+            or can(user, "purchase_approve")
+            or can(user, "purchase_vice")
+            or can(user, "purchase_final"),
+            "无权生成物资编码",
+        )
+        with engine.connect() as db:
+            return {"code": generate_next_item_code(db, category_id=category_id, dept_name=dept_name)}
+
     @app.get("/api/items/template")
     def items_template(user: dep):
         need(user, "catalog")
@@ -454,9 +488,8 @@ def register(app, dep):
                         "category_name": c.name if c else "",
                     }
                 )
-        title = f"{datetime.now().strftime('%Y年%m月')}品名表格"
         return xe.xlsx_response(
-            xe.export_base_materials(rows, title=title),
+            xe.export_base_materials(rows),
             f"基础信息表_{datetime.now().strftime('%Y-%m-%d')}.xlsx",
         )
 
