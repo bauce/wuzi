@@ -21,6 +21,8 @@ import {
   Tickets,
   Setting,
   ShoppingCart,
+  DataAnalysis,
+  Finished,
   ArrowDown,
   ArrowRight,
   SwitchButton,
@@ -40,6 +42,9 @@ import BigScreen from "./BigScreen.vue";
 import Deliveries from "./Deliveries.vue";
 import Purchases from "./Purchases.vue";
 import MailConfig from "./MailConfig.vue";
+import Stocktake from "./Stocktake.vue";
+import Analytics from "./Analytics.vue";
+import { downloadFile } from "./fileHelpers";
 import {
   offline,
   updateAvailable,
@@ -66,6 +71,8 @@ const nav = [
   { key: "flows", title: "出入库管理", icon: Tickets, action: "" },
   { key: "purchases", title: "物资申购", icon: ShoppingCart, action: "" },
   { key: "deliveries", title: "送货交接", icon: DocumentChecked, action: "" },
+  { key: "stocktake", title: "盘库与汇总", icon: Finished, action: "" },
+  { key: "analytics", title: "数据分析", icon: DataAnalysis, action: "" },
 ];
 const data = ref<Row>(),
   ready = ref(false),
@@ -203,25 +210,42 @@ const any = (a: string) =>
   !!data.value?.user.grants.some((g: Row) => g.actions.includes(a));
 const systemOpen = ref(false);
 const system = (k: string) =>
-  !["balances", "flows", "purchases", "deliveries"].includes(k);
+  !["balances", "flows", "purchases", "deliveries", "stocktake", "analytics"].includes(k);
 const visible = (k: string) =>
   k === "flows"
-    ? ["entries", "receive", "issue", "openings", "transfer_out"].some(any)
+    ? ["entries", "receive", "issue", "apply", "approve", "issue_supervise", "openings", "transfer_out"].some(any)
     : k === "purchases"
-      ? ["purchase", "purchase_approve", "purchase_final", "items"].some(any) ||
+      ? ["purchase", "purchase_approve", "purchase_vice", "purchase_final", "items"].some(any) ||
         any("receive") ||
         can("deliver")
       : k === "deliveries"
         ? can("deliver") || any("receive")
-        : k === "org"
-          ? any("people") || any("departments")
-          : k === "mail"
-            ? can("mail_config")
-            : k === "catalog"
-              ? any("catalog")
-              : k === "warehouses"
-                ? any("warehouse") || can("warehouse_add")
-                : any(k);
+        : k === "stocktake"
+          ? [
+              "balances",
+              "entries",
+              "count",
+              "count_supervise",
+              "adjust",
+              "export",
+              "scrap_apply",
+              "scrap_property",
+              "scrap_verify",
+              "scrap_vice",
+              "scrap_director",
+              "scrap_dispose",
+            ].some(any)
+          : k === "analytics"
+            ? ["balances", "entries", "export"].some(any)
+            : k === "org"
+              ? any("people") || any("departments")
+              : k === "mail"
+                ? can("mail_config")
+                : k === "catalog"
+                  ? any("catalog")
+                  : k === "warehouses"
+                    ? any("warehouse") || can("warehouse_add")
+                    : any(k);
 const managed = computed(() => ["roles", "audit"].includes(key.value));
 const admin = computed(() => data.value?.user.role === "admin");
 const writable = computed(() =>
@@ -794,6 +818,19 @@ onBeforeUnmount(() => {
           @focused="focusDeliveryId = null"
           @reload="run(load)"
         />
+        <Stocktake
+          v-else-if="key === 'stocktake'"
+          :data="data"
+          :can="can"
+          :any="any"
+          :api="api"
+          @reload="run(load)"
+        />
+        <Analytics
+          v-else-if="key === 'analytics'"
+          :data="data"
+          :api="api"
+        />
         <MailConfig
           v-else-if="key === 'mail'"
           :api="api"
@@ -855,6 +892,14 @@ onBeforeUnmount(() => {
                   列表视图
                 </button>
               </div>
+              <button
+                v-if="key === 'balances'"
+                type="button"
+                class="screen-btn"
+                @click="downloadFile('/api/export/inventory-detail', '低值易耗品库存明细表.xlsx')"
+              >
+                <Download />导出明细表
+              </button>
               <button
                 v-if="key === 'balances'"
                 type="button"

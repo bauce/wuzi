@@ -55,6 +55,11 @@ def test_purchase_two_tier_temp_decisions_and_dual_fulfillment():
         name="部门主管-" + n,
         actions=["catalog", "balances", "purchase", "purchase_approve"],
     )
+    r_vice = adm_post(
+        "manage/roles",
+        name="分管负责人-" + n,
+        actions=["catalog", "balances", "purchase_vice"],
+    )
     r_fin = adm_post(
         "manage/roles",
         name="财务终审-" + n,
@@ -83,6 +88,14 @@ def test_purchase_two_tier_temp_decisions_and_dual_fulfillment():
         password="pw1234",
         department_id=dept_parent,
         assignments=[{"role_id": r_mgr, "warehouse_id": None, "shelf_id": None}],
+    )
+    adm_post(
+        "manage/people",
+        name="分管",
+        username="pvice_" + n,
+        password="pw1234",
+        department_id=dept_parent,
+        assignments=[{"role_id": r_vice, "warehouse_id": None, "shelf_id": None}],
     )
     adm_post(
         "manage/people",
@@ -118,6 +131,7 @@ def test_purchase_two_tier_temp_decisions_and_dual_fulfillment():
 
     req_c = _login("preq_" + n, "pw1234")
     mgr_c = _login("pmgr_" + n, "pw1234")
+    vice_c = _login("pvice_" + n, "pw1234")
     fin_c = _login("pfin_" + n, "pw1234")
     cat_c = _login("pcat_" + n, "pw1234")
     keep_c = _login("pkeep_" + n, "pw1234")
@@ -222,18 +236,29 @@ def test_purchase_two_tier_temp_decisions_and_dual_fulfillment():
     mgr_notifs = mgr_c.get("/api/notifications").json()["items"]
     assert any(x["ref_id"] == high_id and x["type"] == "待主管初审" for x in mgr_notifs)
 
-    # First approve moves >500 to 待终审
+    # First approve moves >500 to 待分管审核 (3-tier Sheet 1 approval)
     fa_high = mgr_c.post(
         f"/api/purchases/{high_id}/first-approve",
-        json={"comment": "初审同意，超阈值转财务终审"},
+        json={"comment": "内设部门/物业负责人同意，转分管负责人审核"},
     )
     assert fa_high.status_code == 200, fa_high.text
-    assert fa_high.json()["status"] == "待终审"
+    assert fa_high.json()["status"] == "待分管审核"
 
-    # Dept supervisor cannot final approve
+    # Dept supervisor cannot vice approve while in 待分管审核
+    assert mgr_c.post(f"/api/purchases/{high_id}/vice-approve", json={}).status_code == 403
+
+    # Vice leader approves -> 待终审
+    va_high = vice_c.post(
+        f"/api/purchases/{high_id}/vice-approve",
+        json={"comment": "分管负责人审核同意"},
+    )
+    assert va_high.status_code == 200, va_high.text
+    assert va_high.json()["status"] == "待终审"
+
+    # Dept supervisor cannot final approve while in 待终审
     assert mgr_c.post(f"/api/purchases/{high_id}/final-approve", json={}).status_code == 403
 
-    # Finance rejects -> requester revises -> first approve -> final approve
+    # Finance/Director rejects -> requester revises -> first approve -> vice approve -> final approve
     rej = fin_c.post(f"/api/purchases/{high_id}/reject", json={"reason": "横幅只需1条"})
     assert rej.status_code == 200
     assert rej.json()["status"] == "已驳回"
@@ -267,6 +292,10 @@ def test_purchase_two_tier_temp_decisions_and_dual_fulfillment():
 
     assert (
         mgr_c.post(f"/api/purchases/{high_id}/first-approve", json={"comment": "同意"}).json()["status"]
+        == "待分管审核"
+    )
+    assert (
+        vice_c.post(f"/api/purchases/{high_id}/vice-approve", json={"comment": "分管同意"}).json()["status"]
         == "待终审"
     )
     fin_ok = fin_c.post(

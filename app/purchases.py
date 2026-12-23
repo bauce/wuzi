@@ -5,10 +5,12 @@ from decimal import Decimal
 from typing import Literal
 from uuid import NAMESPACE_URL, uuid5
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
+from . import excel_engine as xe
 from . import flows
 from .access import can, check, log
 from .db import (
@@ -39,14 +41,19 @@ class PurchaseLineIn(Form):
     temp_spec: str = Field(default="", max_length=120)
     temp_unit: str = Field(default="", max_length=16)
     requested_qty: Decimal = Field(gt=0, max_digits=18, decimal_places=4)
+    list_price: Decimal = Field(
+        default=Decimal("0"), ge=0, max_digits=18, decimal_places=6
+    )
     est_cost: Decimal = Field(
         default=Decimal("0"), ge=0, max_digits=18, decimal_places=6
     )
+    in_catalog: bool | None = None
     remark: str = Field(default="", max_length=200)
 
 
 class PurchaseCreate(Form):
     document: str = Field(min_length=1, max_length=80)
+    dept_label: str = Field(default="", max_length=80)
     urgency: Literal["常规", "紧急"] = "常规"
     needed_by: date | None = None
     reason: str = Field(default="", max_length=300)
@@ -56,6 +63,7 @@ class PurchaseCreate(Form):
 
 
 class PurchaseRevise(Form):
+    dept_label: str = Field(default="", max_length=80)
     urgency: Literal["常规", "紧急"] = "常规"
     needed_by: date | None = None
     reason: str = Field(default="", max_length=300)
@@ -134,6 +142,7 @@ class DirectReceiveIn(Form):
 
 class PurchaseSettingsIn(Form):
     final_threshold: Decimal = Field(ge=0, max_digits=18, decimal_places=2)
+    require_vice: bool | None = None
 
 
 def is_admin(user: dict) -> bool:
@@ -177,10 +186,25 @@ def can_first_approve(db, user: dict, row) -> bool:
     return row.department_id in dept_subtree_ids(db, approver_dept)
 
 
+def can_vice_approve(user: dict, row) -> bool:
+    if is_admin(user):
+        return True
+    return can(user, "purchase_vice") and row.requester_id != user["id"]
+
+
 def can_final_approve(user: dict, row) -> bool:
     if is_admin(user):
         return True
     return can(user, "purchase_final") and row.requester_id != user["id"]
+
+
+def current_require_vice(db) -> bool:
+    val = db.scalar(
+        select(purchase_settings.c.require_vice)
+        .order_by(purchase_settings.c.id)
+        .limit(1)
+    )
+    return True if val is None else bool(val)
 
 
 def can_decide_temp(user: dict, action: str) -> bool:
@@ -225,7 +249,9 @@ def validate_purchase_lines(db, lines: list[PurchaseLineIn]) -> list[dict]:
     cleaned = []
     for i, l in enumerate(lines, 1):
         if l.item_id is not None:
-            check(l.item_id in catalog, f"第 {i} 行物资档案不存在", 422)
+            it_obj = catalog.get(l.item_id)
+            check(it_obj is not None, f"第 {i} 行物资档案不存在", 422)
+            lp = l.list_price if l.list_price > 0 else (it_obj.list_price or l.est_cost)
             cleaned.append(
                 {
                     "item_id": l.item_id,
@@ -234,7 +260,9 @@ def validate_purchase_lines(db, lines: list[PurchaseLineIn]) -> list[dict]:
                     "temp_unit": "",
                     "stock_decision": "stock",
                     "requested_qty": l.requested_qty,
+                    "list_price": lp,
                     "est_cost": l.est_cost,
+                    "in_catalog": True if l.in_catalog is None else bool(l.in_catalog),
                     "remark": l.remark,
                 }
             )
@@ -248,7 +276,9 @@ def validate_purchase_lines(db, lines: list[PurchaseLineIn]) -> list[dict]:
                     "temp_unit": l.temp_unit.strip() or "件",
                     "stock_decision": "pending",
                     "requested_qty": l.requested_qty,
+                    "list_price": l.list_price if l.list_price > 0 else l.est_cost,
                     "est_cost": l.est_cost,
+                    "in_catalog": False if l.in_catalog is None else bool(l.in_catalog),
                     "remark": l.remark,
                 }
             )
@@ -316,7 +346,7 @@ def user_can_see_purchase(db, user: dict, row, lines: list) -> bool:
         return True
     if row.requester_id == user["id"]:
         return True
-    if can(user, "purchase_final"):
+    if can(user, "purchase_vice") or can(user, "purchase_final"):
         return True
     if can_first_approve(db, user, row):
         return True
@@ -374,7 +404,9 @@ def serialize_purchase(
                 "requested_qty": str(l.requested_qty),
                 "approved_qty": str(l.approved_qty) if l.approved_qty is not None else None,
                 "effective_qty": str(eff_qty),
+                "list_price": str(l.list_price or l.est_cost),
                 "est_cost": str(l.est_cost),
+                "in_catalog": bool(l.in_catalog) if l.in_catalog is not None else (l.item_id is not None),
                 "amount": str(amt),
                 "received_qty": str(l.received_qty),
                 "in_transit_qty": str(in_transit),
@@ -388,6 +420,7 @@ def serialize_purchase(
 
     req_user = user_map.get(row.requester_id)
     first_user = user_map.get(row.first_approver_id) if row.first_approver_id else None
+    vice_user = user_map.get(row.vice_approver_id) if row.vice_approver_id else None
     final_user = user_map.get(row.final_approver_id) if row.final_approver_id else None
     can_edit = (row.requester_id == user["id"] or is_admin(user)) and row.status in (
         "待初审",
@@ -395,7 +428,7 @@ def serialize_purchase(
     )
     can_cancel = (
         (row.requester_id == user["id"] or is_admin(user))
-        and row.status in ("待初审", "待终审", "已驳回", "已批准")
+        and row.status in ("待初审", "待分管审核", "待终审", "已驳回", "已批准")
         and all(l.received_qty == 0 for l in lines)
         and not any(d["status"] != "已取消" for d in linked_deliveries)
     )
@@ -432,6 +465,7 @@ def serialize_purchase(
         "requester_name": (req_user.name or req_user.username) if req_user else "",
         "department_id": row.department_id,
         "department_name": dept_map.get(row.department_id, ""),
+        "dept_label": row.dept_label or dept_map.get(row.department_id, ""),
         "urgency": row.urgency,
         "needed_by": row.needed_by.isoformat() if row.needed_by else None,
         "reason": row.reason,
@@ -449,6 +483,14 @@ def serialize_purchase(
         if row.first_approved_at
         else None,
         "first_comment": row.first_comment,
+        "vice_approver_id": row.vice_approver_id,
+        "vice_approver_name": (vice_user.name or vice_user.username)
+        if vice_user
+        else None,
+        "vice_approved_at": row.vice_approved_at.isoformat(timespec="seconds")
+        if row.vice_approved_at
+        else None,
+        "vice_comment": row.vice_comment,
         "final_approver_id": row.final_approver_id,
         "final_approver_name": (final_user.name or final_user.username)
         if final_user
@@ -468,6 +510,7 @@ def serialize_purchase(
         "can_edit": can_edit,
         "can_cancel": can_cancel,
         "can_first_approve": row.status == "待初审" and can_first_approve(db, user, row),
+        "can_vice_approve": row.status == "待分管审核" and can_vice_approve(user, row),
         "can_final_approve": row.status == "待终审" and can_final_approve(user, row),
         "can_archive_temp": can_decide_temp(user, "archive"),
         "can_skip_temp": can_decide_temp(user, "skip"),
@@ -570,7 +613,7 @@ def register(app, dep):
         check(
             any(
                 can(user, a)
-                for a in ("purchase", "purchase_approve", "purchase_final")
+                for a in ("purchase", "purchase_approve", "purchase_vice", "purchase_final")
             )
             or has_receive(user)
             or has_deliver(user),
@@ -582,6 +625,7 @@ def register(app, dep):
             ).first()
             return {
                 "final_threshold": str(row.final_threshold if row else Decimal("2000.00")),
+                "require_vice": bool(row.require_vice) if (row and row.require_vice is not None) else True,
                 "updated_at": row.updated_at.isoformat(timespec="seconds")
                 if row and row.updated_at
                 else None,
@@ -598,12 +642,18 @@ def register(app, dep):
                 .limit(1)
                 .with_for_update()
             ).first()
+            req_vice = (
+                form.require_vice
+                if form.require_vice is not None
+                else (bool(old.require_vice) if old and old.require_vice is not None else True)
+            )
             if old:
                 db.execute(
                     purchase_settings.update()
                     .where(purchase_settings.c.id == old.id)
                     .values(
                         final_threshold=form.final_threshold,
+                        require_vice=req_vice,
                         updated_at=now_stamp,
                         updated_by=user["id"],
                     )
@@ -613,6 +663,7 @@ def register(app, dep):
                 sid = db.execute(
                     purchase_settings.insert().values(
                         final_threshold=form.final_threshold,
+                        require_vice=req_vice,
                         updated_at=now_stamp,
                         updated_by=user["id"],
                     )
@@ -622,16 +673,185 @@ def register(app, dep):
                 user,
                 "purchases.settings",
                 str(sid),
-                {"name": f"终审阈值 ¥ {form.final_threshold}", "final_threshold": str(form.final_threshold)},
+                {
+                    "name": f"终审阈值 ¥ {form.final_threshold}",
+                    "final_threshold": str(form.final_threshold),
+                    "require_vice": req_vice,
+                },
             )
-        return {"final_threshold": str(form.final_threshold)}
+        return {"final_threshold": str(form.final_threshold), "require_vice": req_vice}
+
+    @app.get("/api/purchases/template")
+    def purchase_template(user: dep):
+        check(can(user, "purchase") or is_admin(user), "无权下载申购表模板")
+        return xe.xlsx_response(xe.export_purchase_sheet([], is_template=True), "低值易耗品申购表模板.xlsx")
+
+    @app.get("/api/purchases/export")
+    def export_purchases(user: dep, ids: str = ""):
+        check(
+            any(
+                can(user, a)
+                for a in ("purchase", "purchase_approve", "purchase_vice", "purchase_final", "items", "export")
+            )
+            or has_receive(user)
+            or has_deliver(user),
+            "无权导出申购表",
+        )
+        id_list = [int(x) for x in ids.split(",") if x.strip().isdigit()] if ids.strip() else None
+        with engine.connect() as db:
+            bundle = _load_bundle(db, user, id_list)
+            item_map = {r.id: r for r in db.execute(select(items))}
+        check(len(bundle) > 0, "没有可导出的申购单", 404)
+        for doc in bundle:
+            for l in doc["lines"]:
+                it = item_map.get(l["item_id"]) if l["item_id"] else None
+                if it:
+                    l["name"] = it.name
+                    l["spec"] = " ".join(x for x in [it.brand, it.model, it.spec] if x).strip()
+                    l["unit"] = it.unit
+                else:
+                    l["name"] = l["temp_name"]
+                    l["spec"] = l["temp_spec"]
+                    l["unit"] = l["temp_unit"] or "件"
+                l["qty"] = l["effective_qty"]
+        return xe.xlsx_response(
+            xe.export_purchase_sheet(bundle),
+            f"低值易耗品申购表_{flows.local_now().strftime('%Y-%m-%d')}.xlsx",
+        )
+
+    @app.post("/api/purchases/import")
+    async def import_purchase_sheet(request: Request, user: dep, filename: str = "purchase.xlsx"):
+        check(can(user, "purchase") or is_admin(user), "无权导入申购表")
+        raw = bytearray()
+        async for chunk in request.stream():
+            check(len(raw) + len(chunk) <= 10 * 1024**2, "文件不能超过 10 MB", 413)
+            raw.extend(chunk)
+
+        def _parse():
+            import re
+
+            try:
+                parsed = xe.read_spreadsheet(bytes(raw), filename=filename)
+            except Exception as exc:
+                raise HTTPException(422, f"申购表解析失败：{exc}") from exc
+            alias = {
+                "序号": "seq",
+                "物资名称": "name",
+                "名称": "name",
+                "品名": "name",
+                "规格型号": "spec",
+                "规格": "spec",
+                "单位": "unit",
+                "数量": "qty",
+                "报价": "list_price",
+                "折前定价": "list_price",
+                "折后单价": "est_cost",
+                "单价": "est_cost",
+                "库存量": "stock_qty",
+                "清单内": "in_catalog",
+                "备注": "remark",
+            }
+            extracted = []
+            reason = ""
+            dept_label = ""
+            with engine.connect() as db:
+                all_items = db.execute(select(items)).all()
+                by_name = {r.name: r for r in all_items}
+                stock_rows = db.execute(
+                    select(balances.c.item_id, func.sum(balances.c.qty).label("qty"))
+                    .where(balances.c.qty > 0)
+                    .group_by(balances.c.item_id)
+                ).all()
+                stock_map = {r.item_id: str(r.qty) for r in stock_rows}
+
+            for sh in parsed["sheets"]:
+                rows = sh["rows"]
+                hdr_i = -1
+                col: dict[str, int] = {}
+                for ri in range(min(10, len(rows))):
+                    line_txt = " ".join(str(x or "") for x in rows[ri])
+                    if "申购部门" in line_txt and not dept_label:
+                        m = re.search(r"申购部门[：:]\s*([^\s]+)", line_txt)
+                        if m:
+                            dept_label = m.group(1)
+                    ct = xe.parse_header_index(rows[ri], alias)
+                    if "name" in ct and "qty" in ct:
+                        hdr_i = ri
+                        col = ct
+                        break
+                if hdr_i < 0:
+                    continue
+                for ri in range(hdr_i + 1, len(rows)):
+                    row = rows[ri]
+                    first = str(row[0] or "").strip() if row else ""
+                    if "折后合计" in first or first == "合计":
+                        continue
+                    if "申请" in first and "理由" in first:
+                        reason = " ".join(str(x or "").strip() for x in row[1:] if str(x or "").strip())
+                        continue
+                    if any(k in first for k in ("负责人", "备注", "说明")):
+                        break
+
+                    def gv(k: str) -> str:
+                        idx = col.get(k)
+                        return str(row[idx]).strip() if (idx is not None and idx < len(row) and row[idx] is not None) else ""
+
+                    name = gv("name")
+                    qty = xe.safe_float(gv("qty"), 0.0)
+                    if not name or qty <= 0:
+                        continue
+                    spec = gv("spec")
+                    unit = gv("unit")
+                    list_p = xe.safe_float(gv("list_price"), 0.0)
+                    est_p = xe.safe_float(gv("est_cost"), list_p)
+                    if list_p == 0 and est_p > 0:
+                        list_p = est_p
+                    in_cat_str = gv("in_catalog")
+                    mat = by_name.get(name)
+                    if mat:
+                        extracted.append(
+                            {
+                                "mode": "catalog",
+                                "item_id": mat.id,
+                                "temp_name": "",
+                                "temp_spec": "",
+                                "temp_unit": "",
+                                "requested_qty": str(Decimal(str(qty)).normalize()),
+                                "list_price": str(round(list_p or float(mat.list_price or 0), 2)),
+                                "est_cost": str(round(est_p or float(mat.discount_price or list_p), 2)),
+                                "in_catalog": True if not in_cat_str else ("否" not in in_cat_str),
+                                "current_stock": stock_map.get(mat.id, "0"),
+                                "remark": gv("remark"),
+                            }
+                        )
+                    else:
+                        extracted.append(
+                            {
+                                "mode": "temp",
+                                "item_id": None,
+                                "temp_name": name[:120],
+                                "temp_spec": spec[:120],
+                                "temp_unit": (unit or "件")[:16],
+                                "requested_qty": str(Decimal(str(qty)).normalize()),
+                                "list_price": str(round(list_p, 2)),
+                                "est_cost": str(round(est_p, 2)),
+                                "in_catalog": False,
+                                "current_stock": "0",
+                                "remark": gv("remark"),
+                            }
+                        )
+            if not extracted:
+                raise HTTPException(422, "未识别到有效申购明细行，请使用标准《申购表》模板导入")
+            return {"lines": extracted, "dept_label": dept_label, "reason": reason}
+
+        return await run_in_threadpool(_parse)
 
     @app.get("/api/purchases")
     def list_purchases(user: dep):
         check(
             any(
                 can(user, a)
-                for a in ("purchase", "purchase_approve", "purchase_final", "items")
+                for a in ("purchase", "purchase_approve", "purchase_vice", "purchase_final", "items")
             )
             or has_receive(user)
             or has_deliver(user),
@@ -668,6 +888,7 @@ def register(app, dep):
                     document=form.document,
                     requester_id=user["id"],
                     department_id=user.get("department_id"),
+                    dept_label=form.dept_label,
                     urgency=form.urgency,
                     needed_by=form.needed_by,
                     reason=form.reason,
@@ -723,6 +944,7 @@ def register(app, dep):
                 purchases.update()
                 .where(purchases.c.id == row.id)
                 .values(
+                    dept_label=form.dept_label,
                     urgency=form.urgency,
                     needed_by=form.needed_by,
                     reason=form.reason,
@@ -733,6 +955,9 @@ def register(app, dep):
                     first_approver_id=None,
                     first_approved_at=None,
                     first_comment="",
+                    vice_approver_id=None,
+                    vice_approved_at=None,
+                    vice_comment="",
                     final_approver_id=None,
                     final_approved_at=None,
                     final_comment="",
@@ -791,7 +1016,12 @@ def register(app, dep):
             ).all()
             total = _apply_line_adjustments(db, row.id, lines, form.lines)
             needs_final = total > row.threshold_snapshot
-            next_status = "待终审" if needs_final else "已批准"
+            req_vice = current_require_vice(db)
+            next_status = (
+                ("待分管审核" if req_vice else "待终审")
+                if needs_final
+                else "已批准"
+            )
             db.execute(
                 purchases.update()
                 .where(purchases.c.id == row.id)
@@ -813,6 +1043,46 @@ def register(app, dep):
 
         notify_purchase_event(purchase_id, "need_final" if needs_final else "approved")
         return {"id": purchase_id, "status": next_status, "needs_final": needs_final}
+
+    @app.post("/api/purchases/{purchase_id}/vice-approve")
+    def vice_approve(purchase_id: int, form: PurchaseApproveIn, user: dep):
+        with engine.begin() as db:
+            row = db.execute(
+                select(purchases)
+                .where(purchases.c.id == purchase_id)
+                .with_for_update()
+            ).first()
+            check(row is not None, "申购单不存在", 404)
+            check(row.status == "待分管审核", "仅待分管审核单据可执行审核", 409)
+            check(can_vice_approve(user, row), "无中心分管内设部门负责人审核权限（且不能自审）")
+            lines = db.execute(
+                select(purchase_lines)
+                .where(purchase_lines.c.purchase_id == row.id)
+                .order_by(purchase_lines.c.id)
+                .with_for_update()
+            ).all()
+            total = _apply_line_adjustments(db, row.id, lines, form.lines)
+            db.execute(
+                purchases.update()
+                .where(purchases.c.id == row.id)
+                .values(
+                    status="待终审",
+                    vice_approver_id=user["id"],
+                    vice_approved_at=flows.local_now(),
+                    vice_comment=form.comment,
+                )
+            )
+            log(
+                db,
+                user,
+                "purchases.vice_approve",
+                str(row.id),
+                {"name": row.document, "total": str(total)},
+            )
+        from .notify import notify_purchase_event
+
+        notify_purchase_event(purchase_id, "need_final")
+        return {"id": purchase_id, "status": "待终审"}
 
     @app.post("/api/purchases/{purchase_id}/final-approve")
     def final_approve(purchase_id: int, form: PurchaseApproveIn, user: dep):
@@ -863,9 +1133,11 @@ def register(app, dep):
                 .with_for_update()
             ).first()
             check(row is not None, "申购单不存在", 404)
-            check(row.status in ("待初审", "待终审"), "当前状态不可驳回", 409)
+            check(row.status in ("待初审", "待分管审核", "待终审"), "当前状态不可驳回", 409)
             if row.status == "待初审":
                 check(can_first_approve(db, user, row), "无权驳回该部门初审单据")
+            elif row.status == "待分管审核":
+                check(can_vice_approve(user, row), "无中心分管内设部门负责人驳回权限")
             else:
                 check(can_final_approve(user, row), "无财务/总经理终审驳回权限")
             db.execute(
@@ -899,7 +1171,7 @@ def register(app, dep):
                 "仅原申请人或管理员可取消申购单",
             )
             check(
-                row.status in ("待初审", "待终审", "已驳回", "已批准"),
+                row.status in ("待初审", "待分管审核", "待终审", "已驳回", "已批准"),
                 "已完成、部分入库或已取消单据不可取消",
                 409,
             )

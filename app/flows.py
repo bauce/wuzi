@@ -454,7 +454,7 @@ def issue_many(db, user, order):
     return {"document": doc}
 
 
-def move(db, u, f, transfer, document=None):
+def move(db, u, f, transfer, document=None, purpose="", note=""):
     check(
         f.occurred.tzinfo is None and f.occurred <= local_now(),
         "时间应为北京时间且不能晚于当前时间",
@@ -536,6 +536,8 @@ def move(db, u, f, transfer, document=None):
             recipient=recipient,
             qty=-f.qty,
             amount=-amount,
+            purpose=(purpose or "")[:200],
+            note=(note or "")[:200],
         )
     )
     if transfer:

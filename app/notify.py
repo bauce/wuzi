@@ -19,10 +19,13 @@ from .db import (
     deliveries,
     delivery_lines,
     engine,
+    issue_orders,
     mail_settings,
     purchase_lines,
     purchases,
+    scraps,
     shelves,
+    stocktakes,
     users,
 )
 from .deliveries import has_receive, keeper_can_sign, owns_delivery
@@ -399,18 +402,18 @@ def register(app, dep):
             if (
                 any(
                     can(user, a)
-                    for a in ("purchase", "purchase_approve", "purchase_final", "items")
+                    for a in ("purchase", "purchase_approve", "purchase_vice", "purchase_final", "items")
                 )
                 or has_receive(user)
                 or can(user, "deliver")
             ):
-                from .purchases import can_decide_temp, can_final_approve, can_first_approve
+                from .purchases import can_decide_temp, can_final_approve, can_first_approve, can_vice_approve
 
                 p_rows = db.execute(
                     select(purchases)
                     .where(
                         purchases.c.status.in_(
-                            ["待初审", "待终审", "已驳回", "已批准", "部分入库"]
+                            ["待初审", "待分管审核", "待终审", "已驳回", "已批准", "部分入库"]
                         )
                     )
                     .order_by(purchases.c.id.desc())
@@ -434,6 +437,19 @@ def register(app, dep):
                                 "title": f"申购待初审 · {p.document}",
                                 "detail": f"共 {len(plines)} 项明细 · 紧急度：{p.urgency}",
                                 "time": p.created.isoformat(timespec="seconds"),
+                                "target": "purchases",
+                                "ref_id": p.id,
+                            }
+                        )
+                    elif p.status == "待分管审核" and can_vice_approve(user, p):
+                        items_out.append(
+                            {
+                                "id": f"pur-vice-{p.id}",
+                                "type": "待分管审核",
+                                "level": "urgent",
+                                "title": f"申购待分管负责人审核 · {p.document}",
+                                "detail": "已通过内设部门/物业负责人审批，请分管负责人审核",
+                                "time": (p.first_approved_at or p.created).isoformat(timespec="seconds"),
                                 "target": "purchases",
                                 "ref_id": p.id,
                             }
@@ -522,6 +538,123 @@ def register(app, dep):
                                 "time": (p.final_approved_at or p.first_approved_at or p.created).isoformat(timespec="seconds"),
                                 "target": "purchases",
                                 "ref_id": p.id,
+                            }
+                        )
+
+            # 2b. Batch issue order todos
+            if (
+                user["role"] == "admin"
+                or can(user, "approve")
+                or can(user, "issue_supervise")
+                or any("issue" in g["actions"] for g in user["grants"])
+            ):
+                for io in db.execute(
+                    select(issue_orders)
+                    .where(issue_orders.c.status.in_(["待审批", "待库管出库", "待监督确认"]))
+                    .order_by(issue_orders.c.id.desc())
+                ).all():
+                    if io.status == "待审批" and (user["role"] == "admin" or (can(user, "approve") and io.requester_id != user["id"])):
+                        items_out.append(
+                            {
+                                "id": f"io-app-{io.id}",
+                                "type": "领用待审批",
+                                "level": "info",
+                                "title": f"批量领用待审批 · {io.document}",
+                                "detail": io.purpose or "请审批批量领用申请",
+                                "time": io.created.isoformat(timespec="seconds"),
+                                "target": "flows",
+                                "ref_id": io.id,
+                            }
+                        )
+                    elif io.status == "待库管出库" and (
+                        user["role"] == "admin"
+                        or any("issue" in g["actions"] and (g["warehouse_id"] is None or g["warehouse_id"] == io.warehouse_id) for g in user["grants"])
+                    ):
+                        items_out.append(
+                            {
+                                "id": f"io-out-{io.id}",
+                                "type": "领用待出库",
+                                "level": "info",
+                                "title": f"领用单待库管出库 · {io.document}",
+                                "detail": f"领用人：{io.recipient_name}",
+                                "time": io.created.isoformat(timespec="seconds"),
+                                "target": "flows",
+                                "ref_id": io.id,
+                            }
+                        )
+                    elif io.status == "待监督确认" and (user["role"] == "admin" or can(user, "issue_supervise")):
+                        items_out.append(
+                            {
+                                "id": f"io-sup-{io.id}",
+                                "type": "领用待监督",
+                                "level": "warn",
+                                "title": f"领用已出库待监督确认 · {io.document}",
+                                "detail": f"领用人：{io.recipient_name}",
+                                "time": (io.issued_at or io.created).isoformat(timespec="seconds"),
+                                "target": "flows",
+                                "ref_id": io.id,
+                            }
+                        )
+
+            # 2c. Stocktake & Scrap todos
+            if user["role"] == "admin" or can(user, "count_supervise") or can(user, "adjust"):
+                for st in db.execute(
+                    select(stocktakes)
+                    .where(stocktakes.c.status.in_(["待监盘复核", "待平账审批"]))
+                    .order_by(stocktakes.c.id.desc())
+                ).all():
+                    if st.status == "待监盘复核" and (user["role"] == "admin" or can(user, "count_supervise")):
+                        items_out.append(
+                            {
+                                "id": f"st-sup-{st.id}",
+                                "type": "盘库待监盘",
+                                "level": "info",
+                                "title": f"盘库单待监盘复核 · {st.document}",
+                                "detail": f"盘点人：{st.checker_name}",
+                                "time": st.created.isoformat(timespec="seconds"),
+                                "target": "stocktake",
+                                "ref_id": st.id,
+                            }
+                        )
+                    elif st.status == "待平账审批" and (user["role"] == "admin" or can(user, "adjust")):
+                        items_out.append(
+                            {
+                                "id": f"st-app-{st.id}",
+                                "type": "盘库待平账",
+                                "level": "urgent",
+                                "title": f"盘库单待审批平账 · {st.document}",
+                                "detail": f"盘点日期：{st.check_date}",
+                                "time": st.created.isoformat(timespec="seconds"),
+                                "target": "stocktake",
+                                "ref_id": st.id,
+                            }
+                        )
+
+            scrap_map = {
+                "待物业核实": "scrap_property",
+                "待归口财务核验": "scrap_verify",
+                "待分管领导审核": "scrap_vice",
+                "待主要领导审批": "scrap_director",
+                "待处置核销": "scrap_dispose",
+            }
+            if user["role"] == "admin" or any(can(user, p) for p in scrap_map.values()):
+                for sc in db.execute(
+                    select(scraps)
+                    .where(scraps.c.status.in_(list(scrap_map.keys())))
+                    .order_by(scraps.c.id.desc())
+                ).all():
+                    need_p = scrap_map[sc.status]
+                    if user["role"] == "admin" or (can(user, need_p) and (sc.status == "待处置核销" or sc.requester_id != user["id"])):
+                        items_out.append(
+                            {
+                                "id": f"sc-{sc.id}",
+                                "type": f"报废{sc.status}",
+                                "level": "warn",
+                                "title": f"报废处置{sc.status} · {sc.document}",
+                                "detail": sc.reason or "请登录系统处理处置申请单",
+                                "time": sc.created.isoformat(timespec="seconds"),
+                                "target": "stocktake",
+                                "ref_id": sc.id,
                             }
                         )
 

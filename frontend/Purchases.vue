@@ -14,7 +14,11 @@ import {
   Setting,
   DocumentChecked,
   Box,
+  Download,
+  Upload,
 } from "@element-plus/icons-vue";
+import ItemBatchPicker from "./ItemBatchPicker.vue";
+import { downloadFile, uploadSpreadsheet } from "./fileHelpers";
 
 type Row = Record<string, any>;
 
@@ -34,6 +38,9 @@ const busy = ref(false);
 const statusFilter = ref("全部");
 const query = ref("");
 const threshold = ref(String(props.data.purchase_threshold || "2000.00"));
+const requireVice = ref<boolean>(props.data.purchase_require_vice !== false);
+const selectedIds = ref<Set<number>>(new Set());
+const batchPickerOpen = ref(false);
 
 const formDialog = ref(false);
 const editingId = ref<number | null>(null);
@@ -48,6 +55,7 @@ const dispatchDeptId = ref<number | undefined>();
 
 const settingsDialog = ref(false);
 const thresholdInput = ref("2000.00");
+const requireViceInput = ref(true);
 
 const decideDialog = ref(false);
 const decideTarget = ref<Row | null>(null);
@@ -156,6 +164,9 @@ async function fetchList() {
     if (cfg?.final_threshold !== undefined) {
       threshold.value = cfg.final_threshold;
     }
+    if (cfg?.require_vice !== undefined) {
+      requireVice.value = !!cfg.require_vice;
+    }
   } catch (e) {
     ElMessage.error((e as Error).message);
   } finally {
@@ -184,6 +195,7 @@ watch(
 const statusTabs = [
   "全部",
   "待初审",
+  "待分管审核",
   "待终审",
   "已批准",
   "部分入库",
@@ -221,6 +233,7 @@ function statusClass(st: string) {
   return (
     {
       待初审: "st-wait",
+      待分管审核: "st-final",
       待终审: "st-final",
       已批准: "st-approved",
       部分入库: "st-part",
@@ -249,6 +262,7 @@ function openCreate(existing?: Row) {
     editingId.value = existing.id;
     form.value = {
       document: existing.document,
+      dept_label: existing.dept_label || existing.department_name || "",
       urgency: existing.urgency || "常规",
       needed_by: existing.needed_by || "",
       supplier_dept_id: existing.supplier_dept_id ?? undefined,
@@ -261,6 +275,7 @@ function openCreate(existing?: Row) {
         temp_spec: l.temp_spec || "",
         temp_unit: l.temp_unit || "件",
         requested_qty: l.requested_qty,
+        list_price: l.list_price || l.est_cost || "0",
         est_cost: l.est_cost,
         remark: l.remark || "",
       })),
@@ -269,6 +284,7 @@ function openCreate(existing?: Row) {
     editingId.value = null;
     form.value = {
       document: genPurchaseDoc(),
+      dept_label: "",
       urgency: "常规",
       needed_by: "",
       supplier_dept_id: undefined,
@@ -280,11 +296,86 @@ function openCreate(existing?: Row) {
   formDialog.value = true;
 }
 
+function toggleSel(id: number, on: boolean) {
+  const next = new Set(selectedIds.value);
+  if (on) next.add(id);
+  else next.delete(id);
+  selectedIds.value = next;
+}
+
+function exportPurchases() {
+  const ids = [...selectedIds.value].join(",");
+  downloadFile(
+    `/api/purchases/export${ids ? "?ids=" + ids : ""}`,
+    "低值易耗品申购表.xlsx",
+  );
+}
+
+async function onImportPurchase(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  busy.value = true;
+  try {
+    const res = await uploadSpreadsheet("/api/purchases/import", file);
+    editingId.value = null;
+    form.value = {
+      document: genPurchaseDoc(),
+      dept_label: res.dept_label || "",
+      urgency: "常规",
+      needed_by: "",
+      supplier_dept_id: undefined,
+      supplier_name: "",
+      reason: res.reason || "",
+      lines: (res.lines || []).map((l: Row) => ({
+        mode: l.item_id ? "catalog" : "temp",
+        item_id: l.item_id ?? undefined,
+        temp_name: l.temp_name || "",
+        temp_spec: l.temp_spec || "",
+        temp_unit: l.temp_unit || "件",
+        requested_qty: l.requested_qty,
+        list_price: l.list_price || l.est_cost || "0",
+        est_cost: l.est_cost || "0",
+        remark: l.remark || "",
+      })),
+    };
+    formDialog.value = true;
+    ElMessage.success(`已从表格解析 ${form.value.lines.length} 行申购明细，核对后点击提交`);
+  } catch (err) {
+    ElMessage.error((err as Error).message);
+  } finally {
+    busy.value = false;
+  }
+}
+
+function onBatchPickConfirm(picked: Row[]) {
+  const curLines = (form.value.lines || []).filter(
+    (l: Row) => l.item_id || l.temp_name,
+  );
+  for (const it of picked) {
+    if (curLines.some((l: Row) => l.item_id === it.id)) continue;
+    curLines.push({
+      mode: "catalog",
+      item_id: it.id,
+      temp_name: "",
+      temp_spec: "",
+      temp_unit: "件",
+      requested_qty: "10",
+      list_price: String(it.list_price || it.discount_price || 0),
+      est_cost: String(it.discount_price || it.list_price || 0),
+      remark: "",
+    });
+  }
+  form.value.lines = curLines.length ? curLines : [blankFormLine()];
+}
+
 async function submitPurchase() {
   if (busy.value) return;
   busy.value = true;
   try {
     const payload: Row = {
+      dept_label: form.value.dept_label || "",
       urgency: form.value.urgency,
       needed_by: form.value.needed_by || null,
       reason: form.value.reason || "",
@@ -296,7 +387,9 @@ async function submitPurchase() {
         temp_spec: l.mode === "temp" ? l.temp_spec : "",
         temp_unit: l.mode === "temp" ? l.temp_unit : "",
         requested_qty: String(l.requested_qty || "").trim(),
+        list_price: String(l.list_price || l.est_cost || "0").trim(),
         est_cost: String(l.est_cost || "0").trim(),
+        in_catalog: l.mode === "catalog",
         remark: l.remark || "",
       })),
     };
@@ -339,14 +432,16 @@ async function openDetail(id: number) {
   }
 }
 
-async function submitApprove(tier: "first" | "final") {
+async function submitApprove(tier: "first" | "vice" | "final") {
   if (!detail.value || busy.value) return;
   busy.value = true;
   try {
     const endpoint =
       tier === "first"
         ? `purchases/${detail.value.id}/first-approve`
-        : `purchases/${detail.value.id}/final-approve`;
+        : tier === "vice"
+          ? `purchases/${detail.value.id}/vice-approve`
+          : `purchases/${detail.value.id}/final-approve`;
     const res = await props.api(endpoint, {
       comment: approveComment.value,
       lines: detail.value.lines.map((l: Row) => ({
@@ -355,9 +450,11 @@ async function submitApprove(tier: "first" | "final") {
       })),
     });
     ElMessage.success(
-      res.status === "待终审"
-        ? "初审通过，因超阈值已转财务/总经理终审"
-        : "审批通过，已进入可执行采购状态",
+      res.status === "待分管审核"
+        ? "部门/物业负责人审批通过，已转中心分管内设部门负责人审核"
+        : res.status === "待终审"
+          ? "已通过，转中心主要负责人审批"
+          : "审批通过，已进入可执行采购状态",
     );
     await fetchList();
     await openDetail(detail.value.id);
@@ -614,6 +711,7 @@ async function submitDirectReceive() {
 
 function openSettings() {
   thresholdInput.value = threshold.value;
+  requireViceInput.value = requireVice.value;
   settingsDialog.value = true;
 }
 
@@ -623,10 +721,12 @@ async function saveSettings() {
   try {
     const res = await props.api("purchases/settings", {
       final_threshold: String(thresholdInput.value).trim(),
+      require_vice: requireViceInput.value,
     });
     threshold.value = res.final_threshold;
+    requireVice.value = !!res.require_vice;
     settingsDialog.value = false;
-    ElMessage.success(`终审阈值已更新为 ¥ ${res.final_threshold}`);
+    ElMessage.success(`审批阈值已更新为 ¥ ${res.final_threshold}`);
     emit("reload");
   } catch (e) {
     ElMessage.error((e as Error).message);
@@ -650,14 +750,24 @@ function decisionLabel(d: string) {
         部门主管初审 → 超 ¥ {{ threshold }} 转财务/总经理终审 → 派发供应商送货或库管直接入库
       </small>
     </div>
-    <div class="bar-right">
+    <div class="bar-right" style="flex-wrap:wrap">
       <button
         v-if="canEditThreshold"
         type="button"
         class="gen-btn"
         @click="openSettings"
       >
-        <Setting />终审阈值 ¥{{ threshold }}
+        <Setting />阈值 ¥{{ threshold }}
+      </button>
+      <button v-if="canCreate" type="button" @click="downloadFile('/api/purchases/template', '低值易耗品申购表模板.xlsx')">
+        <Download />模板
+      </button>
+      <label v-if="canCreate" class="gen-btn" style="cursor:pointer;position:relative">
+        <Upload />导入申购表
+        <input type="file" accept=".xlsx,.xls,.csv" @change="onImportPurchase" style="position:absolute;inset:0;opacity:0;cursor:pointer" />
+      </label>
+      <button type="button" @click="exportPurchases">
+        <Download />导出申购表{{ selectedIds.size ? ` (${selectedIds.size})` : "" }}
       </button>
       <button
         v-if="canCreate"
@@ -703,6 +813,7 @@ function decisionLabel(d: string) {
       <table>
         <thead>
           <tr>
+            <th scope="col" style="width:36px">选</th>
             <th scope="col">申购单号</th>
             <th scope="col">申请人 / 部门</th>
             <th scope="col">需求时间</th>
@@ -714,6 +825,13 @@ function decisionLabel(d: string) {
         </thead>
         <tbody>
           <tr v-for="r in filtered" :key="r.id">
+            <td>
+              <input
+                type="checkbox"
+                :checked="selectedIds.has(r.id)"
+                @change="toggleSel(r.id, ($event.target as HTMLInputElement).checked)"
+              />
+            </td>
             <th scope="row">
               <b>{{ r.document }}</b>
               <span v-if="r.urgency === '紧急'" class="urg-tag">紧急</span>
@@ -743,10 +861,12 @@ function decisionLabel(d: string) {
               <button type="button" @click="openDetail(r.id)">
                 {{
                   r.can_first_approve
-                    ? "去初审"
-                    : r.can_final_approve
-                      ? "去终审"
-                      : "详情 / 办理"
+                    ? "去审批(1)"
+                    : r.can_vice_approve
+                      ? "去分管审(2)"
+                      : r.can_final_approve
+                        ? "去终审(3)"
+                        : "详情 / 办理"
                 }}
               </button>
               <button
@@ -844,9 +964,14 @@ function decisionLabel(d: string) {
             }}
           </small>
         </div>
-        <button type="button" class="gen-btn" @click="form.lines.push(blankFormLine())">
-          <Plus />添加明细行
-        </button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="primary" @click="batchPickerOpen = true">
+            <Plus />批量选择物资
+          </button>
+          <button type="button" class="gen-btn" @click="form.lines.push(blankFormLine())">
+            <Plus />添加明细行
+          </button>
+        </div>
       </div>
 
       <div v-for="(l, idx) in form.lines" :key="idx" class="pur-line">
@@ -952,11 +1077,19 @@ function decisionLabel(d: string) {
         <span class="done">1. 发起申购</span>
         <span
           :class="{
-            done: ['待终审', '已批准', '部分入库', '已完成'].includes(detail.status),
+            done: ['待分管审核', '待终审', '已批准', '部分入库', '已完成'].includes(detail.status),
             active: detail.status === '待初审',
           }"
         >
-          2. 部门主管初审
+          2. 内设部门/物业负责人
+        </span>
+        <span
+          :class="{
+            done: ['待终审', '已批准', '部分入库', '已完成'].includes(detail.status),
+            active: detail.status === '待分管审核',
+          }"
+        >
+          3. 中心分管内设部门负责人
         </span>
         <span
           :class="{
@@ -964,7 +1097,7 @@ function decisionLabel(d: string) {
             active: detail.status === '待终审',
           }"
         >
-          3. {{ detail.needs_final ? "财务/总经理终审" : "未超阈值(免终审)" }}
+          4. {{ detail.needs_final ? "中心主要负责人" : "未超阈值(免终审)" }}
         </span>
         <span
           :class="{
@@ -972,7 +1105,7 @@ function decisionLabel(d: string) {
             active: ['已批准', '部分入库'].includes(detail.status),
           }"
         >
-          4. 送货或直接入库
+          5. 送货或入库
         </span>
       </div>
 
@@ -988,11 +1121,15 @@ function decisionLabel(d: string) {
         <b>驳回原因：</b>{{ detail.reject_reason }}
       </div>
       <div v-if="detail.first_approver_name" class="approve-trail">
-        <b>初审记录：</b>{{ detail.first_approver_name }}（{{ detail.first_approved_at?.replace("T", " ") }}）
+        <b>中心内设部门负责人（物业公司负责人）：</b>{{ detail.first_approver_name }}（{{ detail.first_approved_at?.replace("T", " ") }}）
         <span v-if="detail.first_comment"> · 意见：{{ detail.first_comment }}</span>
       </div>
+      <div v-if="detail.vice_approver_name" class="approve-trail">
+        <b>中心分管内设部门负责人：</b>{{ detail.vice_approver_name }}（{{ detail.vice_approved_at?.replace("T", " ") }}）
+        <span v-if="detail.vice_comment"> · 意见：{{ detail.vice_comment }}</span>
+      </div>
       <div v-if="detail.final_approver_name" class="approve-trail">
-        <b>终审记录：</b>{{ detail.final_approver_name }}（{{ detail.final_approved_at?.replace("T", " ") }}）
+        <b>中心主要负责人：</b>{{ detail.final_approver_name }}（{{ detail.final_approved_at?.replace("T", " ") }}）
         <span v-if="detail.final_comment"> · 意见：{{ detail.final_comment }}</span>
       </div>
 
@@ -1073,8 +1210,8 @@ function decisionLabel(d: string) {
         </table>
       </div>
 
-      <!-- 两级审批操作区 -->
-      <div v-if="detail.can_first_approve || detail.can_final_approve" class="action-box">
+      <!-- 三级审批操作区 -->
+      <div v-if="detail.can_first_approve || detail.can_vice_approve || detail.can_final_approve" class="action-box">
         <div class="pair">
           <label>
             审批意见（选填）
@@ -1093,12 +1230,22 @@ function decisionLabel(d: string) {
             type="button"
             class="primary"
             :disabled="busy"
-            @click="submitApprove(detail.can_first_approve ? 'first' : 'final')"
+            @click="
+              submitApprove(
+                detail.can_first_approve
+                  ? 'first'
+                  : detail.can_vice_approve
+                    ? 'vice'
+                    : 'final',
+              )
+            "
           >
             {{
               detail.can_first_approve
-                ? "主管初审通过（超阈值自动转终审）"
-                : "财务/总经理终审通过"
+                ? "内设部门/物业负责人审批通过"
+                : detail.can_vice_approve
+                  ? "分管负责人审核通过"
+                  : "中心主要负责人终审通过"
             }}
           </button>
         </div>
@@ -1187,6 +1334,13 @@ function decisionLabel(d: string) {
       </div>
 
       <div class="end">
+        <button
+          type="button"
+          class="gen-btn"
+          @click="downloadFile(`/api/purchases/export?ids=${detail.id}`, `申购表_${detail.document}.xlsx`)"
+        >
+          <Download />导出申购表(Excel)
+        </button>
         <button
           v-if="detail.can_edit"
           type="button"
@@ -1403,12 +1557,25 @@ function decisionLabel(d: string) {
         终审金额阈值（元）
         <input v-model="thresholdInput" required inputmode="decimal" />
       </label>
+      <label style="display:flex;align-items:center;gap:8px;margin-top:10px">
+        <input type="checkbox" v-model="requireViceInput" />
+        超阈值时启用「中心分管内设部门负责人」二级审核（对齐《申购表》3 级签字栏）
+      </label>
       <div class="end">
         <button type="button" @click="settingsDialog = false">取消</button>
-        <button type="submit" class="primary" :disabled="busy">保存阈值</button>
+        <button type="submit" class="primary" :disabled="busy">保存设置</button>
       </div>
     </form>
   </ElDialog>
+
+  <ItemBatchPicker
+    v-model="batchPickerOpen"
+    title="批量选择申购物资"
+    :items="data.items || []"
+    :categories="catList"
+    :balances="data.balances || []"
+    @confirm="onBatchPickConfirm"
+  />
 </template>
 
 <style scoped>

@@ -14,8 +14,11 @@ import {
   FolderOpened,
   EditPen,
   Delete,
+  Download,
+  Upload,
 } from "@element-plus/icons-vue";
 import CatTreeNode from "./CatTreeNode.vue";
+import { deptDiscountRate, downloadFile, uploadSpreadsheet } from "./fileHelpers";
 
 type Row = Record<string, any>;
 
@@ -43,6 +46,131 @@ const itemForm = ref<Row>({});
 
 const detailDialog = ref(false);
 const detailForm = ref<Row>({});
+
+const batchDialog = ref(false);
+const pasteText = ref("");
+const batchRows = ref<Row[]>([]);
+
+function addBatchRow(init?: Row) {
+  const dept = init?.dept_name || "办公用品";
+  const rate = deptDiscountRate(dept);
+  const lp = Number(init?.list_price || 0);
+  batchRows.value.push({
+    name: init?.name || "",
+    spec: init?.spec || "",
+    unit: init?.unit || "个",
+    list_price: lp ? String(lp) : "",
+    dept_name: dept,
+    discount_rate: String(rate),
+    discount_price: lp ? (lp * rate).toFixed(2) : "",
+  });
+}
+
+function openBatchDialog() {
+  pasteText.value = "";
+  batchRows.value = [];
+  for (let i = 0; i < 3; i++) addBatchRow();
+  batchDialog.value = true;
+}
+
+function recalcBatchRow(row: Row) {
+  const rate = deptDiscountRate(row.dept_name);
+  row.discount_rate = String(rate);
+  const lp = Number(row.list_price || 0);
+  row.discount_price = lp > 0 ? (lp * rate).toFixed(2) : "";
+}
+
+function parsePaste() {
+  const lines = pasteText.value
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  let cnt = 0;
+  for (const line of lines) {
+    const cols = line.includes("\t") ? line.split("\t") : line.split(/[,，]/);
+    const name = (cols[0] || "").trim();
+    if (!name) continue;
+    addBatchRow({
+      name,
+      spec: (cols[1] || "").trim(),
+      unit: (cols[2] || "个").trim(),
+      list_price: Number((cols[3] || "").trim()) || 0,
+      dept_name: (cols[4] || "办公用品").trim(),
+    });
+    cnt++;
+  }
+  if (cnt > 0) ElMessage.success(`已解析填充 ${cnt} 行`);
+  else ElMessage.warning("未解析到有效数据行");
+}
+
+async function submitBatchItems() {
+  const valid = batchRows.value.filter((r) => String(r.name || "").trim());
+  if (!valid.length) {
+    ElMessage.warning("请至少填写一行物资名称");
+    return;
+  }
+  busy.value = true;
+  try {
+    const res = await props.api("items/batch", {
+      items: valid.map((r) => ({
+        name: String(r.name).trim(),
+        spec: String(r.spec || "").trim(),
+        unit: String(r.unit || "个").trim(),
+        list_price: String(r.list_price || 0),
+        discount_rate: String(r.discount_rate || deptDiscountRate(r.dept_name)),
+        discount_price: String(r.discount_price || 0),
+        dept_name: String(r.dept_name || "").trim(),
+      })),
+    });
+    ElMessage.success(
+      `批量保存完成：新增 ${res.added} 条，更新 ${res.updated} 条`,
+    );
+    batchDialog.value = false;
+    emit("reload");
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function onImportCategories(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  busy.value = true;
+  try {
+    const res = await uploadSpreadsheet("/api/categories/import", file);
+    ElMessage.success(
+      `分类导入完成：新增 ${res.created} 个，已存在跳过 ${res.skipped} 个`,
+    );
+    emit("reload");
+  } catch (err) {
+    ElMessage.error((err as Error).message);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function onImportItems(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  busy.value = true;
+  try {
+    const res = await uploadSpreadsheet("/api/items/import", file);
+    ElMessage.success(
+      `物资导入完成：新增 ${res.added} 条，更新 ${res.updated} 条，自动建类 ${res.categories_created} 个`,
+    );
+    emit("reload");
+  } catch (err) {
+    ElMessage.error((err as Error).message);
+  } finally {
+    busy.value = false;
+  }
+}
 
 const d = computed(() => props.data);
 const canEditCat = computed(() => props.can("categories"));
@@ -269,6 +397,13 @@ function openCreateItem() {
     category_id:
       selectedCat.value > 0 ? selectedCat.value : rootCat.value?.id,
     expiry_required: false,
+    list_price: "0",
+    discount_rate: "0.9",
+    discount_price: "0",
+    dept_name: "",
+    safety_stock: "0",
+    stock_status: "正常",
+    note: "",
   };
   itemDialog.value = true;
 }
@@ -294,9 +429,17 @@ function openDetail(r: Row) {
     code: r.code,
     name: r.name,
     spec: r.spec,
+    unit: r.unit,
     brand: r.brand || "",
     model: r.model || "",
     category_id: r.category_id,
+    list_price: r.list_price || "0",
+    discount_rate: r.discount_rate || "1",
+    discount_price: r.discount_price || "0",
+    dept_name: r.dept_name || "",
+    safety_stock: r.safety_stock || "0",
+    stock_status: r.stock_status || "正常",
+    note: r.note || "",
   };
   detailDialog.value = true;
 }
@@ -305,8 +448,35 @@ async function saveDetail() {
   if (busy.value) return;
   busy.value = true;
   try {
-    const { id, brand, model, category_id } = detailForm.value;
-    await props.api(`items/${id}/details`, { brand, model, category_id });
+    const {
+      id,
+      brand,
+      model,
+      category_id,
+      spec,
+      unit,
+      list_price,
+      discount_rate,
+      discount_price,
+      dept_name,
+      safety_stock,
+      stock_status,
+      note,
+    } = detailForm.value;
+    await props.api(`items/${id}/details`, {
+      brand,
+      model,
+      category_id,
+      spec,
+      unit,
+      list_price: String(list_price || 0),
+      discount_rate: String(discount_rate || 1),
+      discount_price: String(discount_price || 0),
+      dept_name,
+      safety_stock: String(safety_stock || 0),
+      stock_status,
+      note,
+    });
     detailDialog.value = false;
     ElMessage.success("物资档案已更新");
     emit("reload");
@@ -332,9 +502,37 @@ const treeProps = computed(() => ({
 <template>
   <div class="bar">
     <h1>物资与分类</h1>
-    <div class="head-actions">
+    <div class="head-actions" style="flex-wrap:wrap">
       <button v-if="canEditCat" type="button" @click="openCat()">
         <Plus />新增分类
+      </button>
+      <label v-if="canEditCat" class="upload-pill">
+        <Upload />导入分类
+        <input type="file" accept=".xlsx,.xls,.csv" @change="onImportCategories" :disabled="busy" />
+      </label>
+      <button type="button" @click="downloadFile('/api/categories/export', '物资分类表.xlsx')">
+        <Download />导出分类
+      </button>
+      <button v-if="canEditItem" type="button" @click="openBatchDialog">
+        <Plus />批量录入
+      </button>
+      <label v-if="canEditItem" class="upload-pill">
+        <Upload />导入物品
+        <input type="file" accept=".xlsx,.xls,.csv" @change="onImportItems" :disabled="busy" />
+      </label>
+      <button type="button" @click="downloadFile('/api/items/template', '基础信息表导入模板.xlsx')">
+        <Download />下载模板
+      </button>
+      <button
+        type="button"
+        @click="
+          downloadFile(
+            `/api/items/export?category_id=${selectedCat || ''}&include_sub=${includeSub ? 'true' : 'false'}`,
+            '基础信息表.xlsx',
+          )
+        "
+      >
+        <Download />导出物品
       </button>
       <button
         v-if="canEditItem"
@@ -464,6 +662,8 @@ const treeProps = computed(() => ({
               <th scope="col">规格</th>
               <th scope="col">基本单位</th>
               <th scope="col">所属分类</th>
+              <th scope="col">折前/折后价</th>
+              <th scope="col">状态</th>
               <th scope="col">效期管理</th>
               <th v-if="canEditItem" scope="col">操作</th>
             </tr>
@@ -482,6 +682,11 @@ const treeProps = computed(() => ({
               <td data-label="所属分类">
                 {{ catMap.get(r.category_id)?.name || "—" }}
               </td>
+              <td data-label="折前/折后价">
+                {{ Number(r.list_price || 0).toFixed(2) }} /
+                <b>{{ Number(r.discount_price || r.list_price || 0).toFixed(2) }}</b>
+              </td>
+              <td data-label="状态">{{ r.stock_status || "正常" }}</td>
               <td data-label="效期管理">
                 <span :class="r.expiry_required ? 'on' : 'off'">
                   {{ r.expiry_required ? "启用" : "关闭" }}
@@ -643,15 +848,102 @@ const treeProps = computed(() => ({
           />
         </ElSelect>
       </label>
+      <div class="pair">
+        <label>折前定价（元）<input v-model="detailForm.list_price" inputmode="decimal" /></label>
+        <label>折扣率<input v-model="detailForm.discount_rate" inputmode="decimal" /></label>
+      </div>
+      <div class="pair">
+        <label>折后价格（元）<input v-model="detailForm.discount_price" inputmode="decimal" /></label>
+        <label>归口部门<input v-model="detailForm.dept_name" maxlength="80" /></label>
+      </div>
+      <div class="pair">
+        <label>安全库存<input v-model="detailForm.safety_stock" inputmode="decimal" /></label>
+        <label>库存状态
+          <select v-model="detailForm.stock_status">
+            <option v-for="s in ['正常', '闲置', '损毁', '报废']" :key="s">{{ s }}</option>
+          </select>
+        </label>
+      </div>
       <div class="end">
         <button type="button" @click="detailDialog = false">取消</button>
         <button type="submit" class="primary" :disabled="busy">保存</button>
       </div>
     </form>
   </ElDialog>
+
+  <!-- 批量录入基础信息弹窗（支持从 Excel 复制粘贴） -->
+  <ElDialog
+    v-model="batchDialog"
+    title="批量录入基础信息（支持从 Excel 直接复制粘贴）"
+    width="min(980px, 96vw)"
+  >
+    <p style="margin-top:0;font-size:13px;color:#4f6b6d">
+      列顺序：<b>名称 | 品牌规格 | 单位 | 折前定价 | 部门</b>。办公用品默认 9 折、工程 8.5 折、其他 8 折，自动匹配或创建对应分类。
+    </p>
+    <div style="display:flex;gap:8px;align-items:flex-end;margin-bottom:10px">
+      <textarea
+        v-model="pasteText"
+        rows="3"
+        style="flex:1;padding:8px;border:1px solid #c6dad6;border-radius:8px;font-size:13px"
+        placeholder="粘贴 Excel 多行数据（制表符或逗号分隔）"
+      ></textarea>
+      <button type="button" class="primary" @click="parsePaste">解析填充</button>
+    </div>
+    <div style="max-height:42vh;overflow:auto;border:1px solid #d7e4e2;border-radius:8px">
+      <table style="width:100%;border-collapse:collapse;font-size:13px">
+        <thead>
+          <tr style="background:#f1f6f5">
+            <th style="padding:7px">名称 *</th>
+            <th style="padding:7px">品牌规格</th>
+            <th style="padding:7px;width:68px">单位</th>
+            <th style="padding:7px;width:90px">折前定价</th>
+            <th style="padding:7px;width:110px">部门</th>
+            <th style="padding:7px;width:90px">折后价格</th>
+            <th style="padding:7px;width:44px">删</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(br, bi) in batchRows" :key="bi">
+            <td style="padding:4px"><input v-model="br.name" style="margin-top:0;min-height:30px" /></td>
+            <td style="padding:4px"><input v-model="br.spec" style="margin-top:0;min-height:30px" /></td>
+            <td style="padding:4px"><input v-model="br.unit" style="margin-top:0;min-height:30px" /></td>
+            <td style="padding:4px"><input v-model="br.list_price" type="number" step="0.01" @input="recalcBatchRow(br)" style="margin-top:0;min-height:30px" /></td>
+            <td style="padding:4px">
+              <select v-model="br.dept_name" @change="recalcBatchRow(br)" style="margin-top:0;min-height:30px">
+                <option v-for="dp in ['办公用品', '餐厅', '厨房', '客房', '客服', '工程', '绿化', '理发室']" :key="dp">{{ dp }}</option>
+              </select>
+            </td>
+            <td style="padding:4px"><input v-model="br.discount_price" type="number" step="0.01" style="margin-top:0;min-height:30px" /></td>
+            <td style="padding:4px;text-align:center"><button type="button" @click="batchRows.splice(bi, 1)">×</button></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="end" style="margin-top:12px">
+      <button type="button" style="margin-right:auto" @click="addBatchRow()">+ 增加一行</button>
+      <button type="button" @click="batchDialog = false">取消</button>
+      <button type="button" class="primary" :disabled="busy" @click="submitBatchItems">批量保存全部行</button>
+    </div>
+  </ElDialog>
 </template>
 
 <style scoped>
+.upload-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 12px;
+  min-height: 36px;
+  border-radius: 6px;
+  border: 1px solid #c3ddd7;
+  background: #eff8f6;
+  color: #0b6f60;
+  font-size: 13px;
+  cursor: pointer;
+  position: relative;
+}
+.upload-pill input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.upload-pill svg { width: 15px; height: 15px; }
 :deep(.card-table th),
 :deep(.card-table td) {
   padding: 11px 12px;

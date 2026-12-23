@@ -156,6 +156,13 @@ items = table(
     field("unit", 16),
     ref("category_id", "categories"),
     Column("expiry_required", Boolean, nullable=False),
+    Column("list_price", Numeric(18, 2), nullable=False, server_default="0.00"),
+    Column("discount_rate", Numeric(6, 4), nullable=False, server_default="1.0000"),
+    Column("discount_price", Numeric(18, 2), nullable=False, server_default="0.00"),
+    Column("dept_name", String(80), nullable=False, server_default=""),
+    Column("stock_status", String(16), nullable=False, server_default="正常"),
+    Column("safety_stock", Numeric(18, 4), nullable=False, server_default="0"),
+    Column("note", String(200), nullable=False, server_default=""),
 )
 
 
@@ -194,6 +201,8 @@ entries = table(
     field("request_id", 36, unique=True),
     ref("user_id", "users"),
     Column("cost", Numeric(18, 6), nullable=False),
+    Column("purpose", String(200), nullable=False, server_default=""),
+    Column("note", String(200), nullable=False, server_default=""),
     Column("created", DateTime, nullable=False, server_default=func.now()),
 )
 
@@ -253,6 +262,7 @@ Index("ix_deliveries_time", deliveries.c.delivered_at)
 purchase_settings = table(
     "purchase_settings",
     Column("final_threshold", Numeric(18, 2), nullable=False, server_default="2000.00"),
+    Column("require_vice", Boolean, nullable=False, server_default="1"),
     Column("updated_at", DateTime, nullable=False, server_default=func.now()),
     ref("updated_by", "users", True),
 )
@@ -262,6 +272,7 @@ purchases = table(
     field("document", unique=True),
     ref("requester_id", "users"),
     ref("department_id", "departments", True),
+    Column("dept_label", String(80), nullable=False, server_default=""),
     Column("urgency", String(16), nullable=False, server_default="常规"),
     Column("needed_by", Date),
     Column("reason", String(300), nullable=False, server_default=""),
@@ -272,6 +283,9 @@ purchases = table(
     ref("first_approver_id", "users", True),
     Column("first_approved_at", DateTime),
     Column("first_comment", String(300), nullable=False, server_default=""),
+    ref("vice_approver_id", "users", True),
+    Column("vice_approved_at", DateTime),
+    Column("vice_comment", String(300), nullable=False, server_default=""),
     ref("final_approver_id", "users", True),
     Column("final_approved_at", DateTime),
     Column("final_comment", String(300), nullable=False, server_default=""),
@@ -298,7 +312,9 @@ purchase_lines = table(
     Column("decision_note", String(200), nullable=False, server_default=""),
     Column("requested_qty", Numeric(18, 4), nullable=False),
     Column("approved_qty", Numeric(18, 4)),
+    Column("list_price", Numeric(18, 6), nullable=False, server_default="0"),
     Column("est_cost", Numeric(18, 6), nullable=False, server_default="0"),
+    Column("in_catalog", Boolean, nullable=False, server_default="1"),
     Column("received_qty", Numeric(18, 4), nullable=False, server_default="0"),
     Column("remark", String(200), nullable=False, server_default=""),
 )
@@ -318,3 +334,154 @@ mail_settings = table(
     Column("updated_at", DateTime, nullable=False, server_default=func.now()),
     ref("updated_by", "users", True),
 )
+
+issue_orders = table(
+    "issue_orders",
+    field("document", unique=True),
+    ref("requester_id", "users"),
+    ref("warehouse_id", "warehouses"),
+    ref("department_id", "departments", True),
+    ref("recipient_id", "users", True),
+    Column("recipient_name", String(80), nullable=False, server_default=""),
+    Column("occurred", DateTime, nullable=False),
+    Column("purpose", String(200), nullable=False, server_default=""),
+    Column("note", String(300), nullable=False, server_default=""),
+    Column("need_approve", Boolean, nullable=False, server_default="0"),
+    Column("status", String(24), nullable=False, server_default="待库管出库"),
+    Column("reject_reason", String(300), nullable=False, server_default=""),
+    ref("approver_id", "users", True),
+    Column("approved_at", DateTime),
+    Column("approve_comment", String(300), nullable=False, server_default=""),
+    ref("keeper_id", "users", True),
+    Column("issued_at", DateTime),
+    Column("keeper_comment", String(300), nullable=False, server_default=""),
+    ref("supervisor_id", "users", True),
+    Column("supervised_at", DateTime),
+    Column("supervise_comment", String(300), nullable=False, server_default=""),
+    Column("created", DateTime, nullable=False, server_default=func.now()),
+)
+
+issue_order_lines = table(
+    "issue_order_lines",
+    Column(
+        "order_id",
+        BigInteger,
+        ForeignKey("issue_orders.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    ref("item_id", "items"),
+    ref("shelf_id", "shelves", True),
+    Column("qty", Numeric(18, 4), nullable=False),
+    Column("recipient_name", String(80), nullable=False, server_default=""),
+    Column("use_time", String(32), nullable=False, server_default=""),
+    Column("purpose", String(200), nullable=False, server_default=""),
+    Column("note", String(200), nullable=False, server_default=""),
+)
+
+Index("ix_issue_orders_status", issue_orders.c.status)
+Index("ix_issue_orders_created", issue_orders.c.created)
+
+stocktakes = table(
+    "stocktakes",
+    field("document", unique=True),
+    ref("warehouse_id", "warehouses"),
+    Column("unit_name", String(120), nullable=False, server_default=""),
+    Column("check_date", Date, nullable=False),
+    Column("status", String(24), nullable=False, server_default="待监盘复核"),
+    Column("note", String(300), nullable=False, server_default=""),
+    Column("reject_reason", String(300), nullable=False, server_default=""),
+    ref("checker_id", "users"),
+    Column("checker_name", String(80), nullable=False, server_default=""),
+    ref("supervisor_id", "users", True),
+    Column("supervisor_name", String(80), nullable=False, server_default=""),
+    Column("supervised_at", DateTime),
+    Column("supervise_comment", String(300), nullable=False, server_default=""),
+    ref("approver_id", "users", True),
+    Column("approved_at", DateTime),
+    Column("approve_comment", String(300), nullable=False, server_default=""),
+    Column("created", DateTime, nullable=False, server_default=func.now()),
+)
+
+stocktake_lines = table(
+    "stocktake_lines",
+    Column(
+        "stocktake_id",
+        BigInteger,
+        ForeignKey("stocktakes.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    ref("item_id", "items"),
+    ref("shelf_id", "shelves", True),
+    Column("dept_name", String(80), nullable=False, server_default=""),
+    Column("location_label", String(120), nullable=False, server_default=""),
+    Column("category_name", String(120), nullable=False, server_default=""),
+    Column("asset_code", String(80), nullable=False, server_default=""),
+    Column("book_qty", Numeric(18, 4), nullable=False, server_default="0"),
+    Column("actual_qty", Numeric(18, 4), nullable=False, server_default="0"),
+    Column("diff_qty", Numeric(18, 4), nullable=False, server_default="0"),
+    Column("stock_status", String(16), nullable=False, server_default="正常"),
+    Column("note", String(200), nullable=False, server_default=""),
+)
+
+Index("ix_stocktakes_status", stocktakes.c.status)
+Index("ix_stocktakes_date", stocktakes.c.check_date)
+
+monthly_checks = table(
+    "monthly_checks",
+    Column("year_month", String(7), nullable=False),
+    Column("warehouse_id", BigInteger, nullable=False, server_default="0"),
+    ref("item_id", "items"),
+    Column("actual_qty", Numeric(18, 4)),
+    Column("diff_reason", String(200), nullable=False, server_default=""),
+    Column("checker", String(80), nullable=False, server_default=""),
+    Column("supervisor", String(80), nullable=False, server_default=""),
+    Column("check_date", String(20), nullable=False, server_default=""),
+    ref("updated_by", "users", True),
+    Column("updated_at", DateTime, nullable=False, server_default=func.now()),
+    UniqueConstraint("year_month", "warehouse_id", "item_id", name="uq_monthly_check"),
+)
+
+scraps = table(
+    "scraps",
+    field("document", unique=True),
+    ref("requester_id", "users"),
+    ref("warehouse_id", "warehouses"),
+    Column("dept_name", String(80), nullable=False, server_default=""),
+    Column("reason", String(300), nullable=False, server_default=""),
+    Column("dispose_method", String(120), nullable=False, server_default=""),
+    Column("dispose_result", String(300), nullable=False, server_default=""),
+    Column("status", String(24), nullable=False, server_default="待物业核实"),
+    Column("reject_reason", String(300), nullable=False, server_default=""),
+    ref("property_approver_id", "users", True),
+    Column("property_approved_at", DateTime),
+    Column("property_comment", String(300), nullable=False, server_default=""),
+    ref("verify_approver_id", "users", True),
+    Column("verify_approved_at", DateTime),
+    Column("verify_comment", String(300), nullable=False, server_default=""),
+    ref("vice_approver_id", "users", True),
+    Column("vice_approved_at", DateTime),
+    Column("vice_comment", String(300), nullable=False, server_default=""),
+    ref("director_approver_id", "users", True),
+    Column("director_approved_at", DateTime),
+    Column("director_comment", String(300), nullable=False, server_default=""),
+    ref("disposer_id", "users", True),
+    Column("disposed_at", DateTime),
+    Column("created", DateTime, nullable=False, server_default=func.now()),
+)
+
+scrap_lines = table(
+    "scrap_lines",
+    Column(
+        "scrap_id",
+        BigInteger,
+        ForeignKey("scraps.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    ref("item_id", "items"),
+    Column("qty", Numeric(18, 4), nullable=False),
+    Column("purchase_date", String(20), nullable=False, server_default=""),
+    Column("reason", String(200), nullable=False, server_default=""),
+    Column("note", String(200), nullable=False, server_default=""),
+)
+
+Index("ix_scraps_status", scraps.c.status)

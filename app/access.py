@@ -23,9 +23,22 @@ GLOBAL = {
     "audit": "查看授权日志",
     "deliver": "供应商送货与签字",
     "mail_config": "配置通知邮箱",
-    "purchase": "发起申购",
-    "purchase_approve": "部门主管初审",
-    "purchase_final": "财务/总经理终审",
+    "purchase": "申购：发起与导入申购单",
+    "purchase_approve": "申购：内设部门/物业负责人审批",
+    "purchase_vice": "申购：中心分管内设部门负责人审核",
+    "purchase_final": "申购：中心主要负责人审批",
+    "apply": "领用：发起批量领用申请",
+    "approve": "领用：领用审批",
+    "issue_supervise": "领用：监督员监督确认",
+    "count_supervise": "盘库：监盘人复核监督",
+    "adjust": "盘库：审批盘盈亏并平账",
+    "scrap_apply": "报废：发起处置申请单",
+    "scrap_property": "报废：物业负责人核实意见",
+    "scrap_verify": "报废：归口部门/财务资产部核验",
+    "scrap_vice": "报废：中心分管领导审核",
+    "scrap_director": "报废：中心主要领导审批",
+    "scrap_dispose": "报废：处置结果记录与核销",
+    "export": "数据分析与报表导出",
 }
 SCOPED = {
     "warehouse": "查看库房与货架",
@@ -38,19 +51,15 @@ SCOPED = {
     "cost": "查看单位成本",
     "openings": "录入期初",
     "receive": "入库与货架分配",
-    "issue": "登记领用",
+    "issue": "领用：库管登记与确认出库",
+    "count": "盘库：盘点录入与导入导出",
     "transfer_out": "移库转出",
     "transfer_in": "移库转入",
 }
 ALL = GLOBAL | SCOPED
 # Future workflow gates are separate from currently available operations.
 FUTURE = {
-    "apply": "申请领用",
-    "approve": "领用审批",
-    "count": "盘点录入",
-    "adjust": "审批盘盈亏",
     "reverse": "冲销",
-    "export": "导出报表",
 }
 ALL.update(FUTURE)
 DEPENDENCIES = {
@@ -65,6 +74,7 @@ DEPENDENCIES = {
     "role_edit": ["roles"],
     "openings": ["balances"],
     "issue": ["balances"],
+    "count": ["balances"],
     "transfer_out": ["balances"],
     "warehouse_edit": ["warehouse"],
     "shelf_add": ["warehouse"],

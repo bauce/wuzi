@@ -153,6 +153,13 @@ CREATE TABLE IF NOT EXISTS items (
     unit VARCHAR(16) NOT NULL,
     category_id BIGINT NOT NULL,
     expiry_required TINYINT(1) NOT NULL,
+    list_price DECIMAL(18, 2) NOT NULL DEFAULT 0.00,
+    discount_rate DECIMAL(6, 4) NOT NULL DEFAULT 1.0000,
+    discount_price DECIMAL(18, 2) NOT NULL DEFAULT 0.00,
+    dept_name VARCHAR(80) NOT NULL DEFAULT '',
+    stock_status VARCHAR(16) NOT NULL DEFAULT '正常',
+    safety_stock DECIMAL(18, 4) NOT NULL DEFAULT 0,
+    note VARCHAR(200) NOT NULL DEFAULT '',
     PRIMARY KEY (id),
     UNIQUE KEY code (code),
     KEY ix_items_name (name),
@@ -198,6 +205,8 @@ CREATE TABLE IF NOT EXISTS opening_entries (
     request_id VARCHAR(36) NOT NULL,
     user_id BIGINT NOT NULL,
     cost DECIMAL(18, 6) NOT NULL,
+    purpose VARCHAR(200) NOT NULL DEFAULT '',
+    note VARCHAR(200) NOT NULL DEFAULT '',
     created DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY request_id (request_id),
@@ -216,6 +225,7 @@ CREATE TABLE IF NOT EXISTS opening_entries (
 CREATE TABLE IF NOT EXISTS purchase_settings (
     id BIGINT NOT NULL AUTO_INCREMENT,
     final_threshold DECIMAL(18, 2) NOT NULL DEFAULT 2000.00,
+    require_vice TINYINT(1) NOT NULL DEFAULT 1,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_by BIGINT NULL,
     PRIMARY KEY (id),
@@ -228,6 +238,7 @@ CREATE TABLE IF NOT EXISTS purchases (
     document VARCHAR(80) NOT NULL,
     requester_id BIGINT NOT NULL,
     department_id BIGINT NULL,
+    dept_label VARCHAR(80) NOT NULL DEFAULT '',
     urgency VARCHAR(16) NOT NULL DEFAULT '常规',
     needed_by DATE NULL,
     reason VARCHAR(300) NOT NULL DEFAULT '',
@@ -238,6 +249,9 @@ CREATE TABLE IF NOT EXISTS purchases (
     first_approver_id BIGINT NULL,
     first_approved_at DATETIME NULL,
     first_comment VARCHAR(300) NOT NULL DEFAULT '',
+    vice_approver_id BIGINT NULL,
+    vice_approved_at DATETIME NULL,
+    vice_comment VARCHAR(300) NOT NULL DEFAULT '',
     final_approver_id BIGINT NULL,
     final_approved_at DATETIME NULL,
     final_comment VARCHAR(300) NOT NULL DEFAULT '',
@@ -252,13 +266,15 @@ CREATE TABLE IF NOT EXISTS purchases (
     KEY requester_id (requester_id),
     KEY department_id (department_id),
     KEY first_approver_id (first_approver_id),
+    KEY fk_purchases_vice_approver_id (vice_approver_id),
     KEY final_approver_id (final_approver_id),
     KEY supplier_dept_id (supplier_dept_id),
     CONSTRAINT purchases_ibfk_1 FOREIGN KEY (department_id) REFERENCES departments (id),
     CONSTRAINT purchases_ibfk_2 FOREIGN KEY (final_approver_id) REFERENCES users (id),
     CONSTRAINT purchases_ibfk_3 FOREIGN KEY (first_approver_id) REFERENCES users (id),
     CONSTRAINT purchases_ibfk_4 FOREIGN KEY (requester_id) REFERENCES users (id),
-    CONSTRAINT purchases_ibfk_5 FOREIGN KEY (supplier_dept_id) REFERENCES departments (id)
+    CONSTRAINT purchases_ibfk_5 FOREIGN KEY (supplier_dept_id) REFERENCES departments (id),
+    CONSTRAINT fk_purchases_vice_approver_id FOREIGN KEY (vice_approver_id) REFERENCES users (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS purchase_lines (
@@ -273,7 +289,9 @@ CREATE TABLE IF NOT EXISTS purchase_lines (
     decision_note VARCHAR(200) NOT NULL DEFAULT '',
     requested_qty DECIMAL(18, 4) NOT NULL,
     approved_qty DECIMAL(18, 4) NULL,
+    list_price DECIMAL(18, 6) NOT NULL DEFAULT 0,
     est_cost DECIMAL(18, 6) NOT NULL DEFAULT 0,
+    in_catalog TINYINT(1) NOT NULL DEFAULT 1,
     received_qty DECIMAL(18, 4) NOT NULL DEFAULT 0,
     remark VARCHAR(200) NOT NULL DEFAULT '',
     PRIMARY KEY (id),
@@ -374,12 +392,215 @@ CREATE TABLE IF NOT EXISTS mail_settings (
     CONSTRAINT mail_settings_ibfk_1 FOREIGN KEY (updated_by) REFERENCES users (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 18. 批量领用单及明细（对齐《物品领用单》签字栏：库管/审批/监督）
+CREATE TABLE IF NOT EXISTS issue_orders (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    document VARCHAR(80) NOT NULL,
+    requester_id BIGINT NOT NULL,
+    warehouse_id BIGINT NOT NULL,
+    department_id BIGINT NULL,
+    recipient_id BIGINT NULL,
+    recipient_name VARCHAR(80) NOT NULL DEFAULT '',
+    occurred DATETIME NOT NULL,
+    purpose VARCHAR(200) NOT NULL DEFAULT '',
+    note VARCHAR(300) NOT NULL DEFAULT '',
+    need_approve TINYINT(1) NOT NULL DEFAULT 0,
+    status VARCHAR(24) NOT NULL DEFAULT '待库管出库',
+    reject_reason VARCHAR(300) NOT NULL DEFAULT '',
+    approver_id BIGINT NULL,
+    approved_at DATETIME NULL,
+    approve_comment VARCHAR(300) NOT NULL DEFAULT '',
+    keeper_id BIGINT NULL,
+    issued_at DATETIME NULL,
+    keeper_comment VARCHAR(300) NOT NULL DEFAULT '',
+    supervisor_id BIGINT NULL,
+    supervised_at DATETIME NULL,
+    supervise_comment VARCHAR(300) NOT NULL DEFAULT '',
+    created DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY document (document),
+    KEY ix_issue_orders_status (status),
+    KEY ix_issue_orders_created (created),
+    KEY requester_id (requester_id),
+    KEY warehouse_id (warehouse_id),
+    KEY department_id (department_id),
+    KEY recipient_id (recipient_id),
+    KEY approver_id (approver_id),
+    KEY keeper_id (keeper_id),
+    KEY supervisor_id (supervisor_id),
+    CONSTRAINT issue_orders_ibfk_1 FOREIGN KEY (approver_id) REFERENCES users (id),
+    CONSTRAINT issue_orders_ibfk_2 FOREIGN KEY (department_id) REFERENCES departments (id),
+    CONSTRAINT issue_orders_ibfk_3 FOREIGN KEY (keeper_id) REFERENCES users (id),
+    CONSTRAINT issue_orders_ibfk_4 FOREIGN KEY (recipient_id) REFERENCES users (id),
+    CONSTRAINT issue_orders_ibfk_5 FOREIGN KEY (requester_id) REFERENCES users (id),
+    CONSTRAINT issue_orders_ibfk_6 FOREIGN KEY (supervisor_id) REFERENCES users (id),
+    CONSTRAINT issue_orders_ibfk_7 FOREIGN KEY (warehouse_id) REFERENCES warehouses (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS issue_order_lines (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    order_id BIGINT NOT NULL,
+    item_id BIGINT NOT NULL,
+    shelf_id BIGINT NULL,
+    qty DECIMAL(18, 4) NOT NULL,
+    recipient_name VARCHAR(80) NOT NULL DEFAULT '',
+    use_time VARCHAR(32) NOT NULL DEFAULT '',
+    purpose VARCHAR(200) NOT NULL DEFAULT '',
+    note VARCHAR(200) NOT NULL DEFAULT '',
+    PRIMARY KEY (id),
+    KEY order_id (order_id),
+    KEY item_id (item_id),
+    KEY shelf_id (shelf_id),
+    CONSTRAINT issue_order_lines_ibfk_1 FOREIGN KEY (item_id) REFERENCES items (id),
+    CONSTRAINT issue_order_lines_ibfk_2 FOREIGN KEY (order_id) REFERENCES issue_orders (id) ON DELETE CASCADE,
+    CONSTRAINT issue_order_lines_ibfk_3 FOREIGN KEY (shelf_id) REFERENCES shelves (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 19. 盘库单及明细（对齐《盘点表》）
+CREATE TABLE IF NOT EXISTS stocktakes (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    document VARCHAR(80) NOT NULL,
+    warehouse_id BIGINT NOT NULL,
+    unit_name VARCHAR(120) NOT NULL DEFAULT '',
+    check_date DATE NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT '待监盘复核',
+    note VARCHAR(300) NOT NULL DEFAULT '',
+    reject_reason VARCHAR(300) NOT NULL DEFAULT '',
+    checker_id BIGINT NOT NULL,
+    checker_name VARCHAR(80) NOT NULL DEFAULT '',
+    supervisor_id BIGINT NULL,
+    supervisor_name VARCHAR(80) NOT NULL DEFAULT '',
+    supervised_at DATETIME NULL,
+    supervise_comment VARCHAR(300) NOT NULL DEFAULT '',
+    approver_id BIGINT NULL,
+    approved_at DATETIME NULL,
+    approve_comment VARCHAR(300) NOT NULL DEFAULT '',
+    created DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY document (document),
+    KEY ix_stocktakes_status (status),
+    KEY ix_stocktakes_date (check_date),
+    KEY warehouse_id (warehouse_id),
+    KEY checker_id (checker_id),
+    KEY supervisor_id (supervisor_id),
+    KEY approver_id (approver_id),
+    CONSTRAINT stocktakes_ibfk_1 FOREIGN KEY (approver_id) REFERENCES users (id),
+    CONSTRAINT stocktakes_ibfk_2 FOREIGN KEY (checker_id) REFERENCES users (id),
+    CONSTRAINT stocktakes_ibfk_3 FOREIGN KEY (supervisor_id) REFERENCES users (id),
+    CONSTRAINT stocktakes_ibfk_4 FOREIGN KEY (warehouse_id) REFERENCES warehouses (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS stocktake_lines (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    stocktake_id BIGINT NOT NULL,
+    item_id BIGINT NOT NULL,
+    shelf_id BIGINT NULL,
+    dept_name VARCHAR(80) NOT NULL DEFAULT '',
+    location_label VARCHAR(120) NOT NULL DEFAULT '',
+    category_name VARCHAR(120) NOT NULL DEFAULT '',
+    asset_code VARCHAR(80) NOT NULL DEFAULT '',
+    book_qty DECIMAL(18, 4) NOT NULL DEFAULT 0,
+    actual_qty DECIMAL(18, 4) NOT NULL DEFAULT 0,
+    diff_qty DECIMAL(18, 4) NOT NULL DEFAULT 0,
+    stock_status VARCHAR(16) NOT NULL DEFAULT '正常',
+    note VARCHAR(200) NOT NULL DEFAULT '',
+    PRIMARY KEY (id),
+    KEY stocktake_id (stocktake_id),
+    KEY item_id (item_id),
+    KEY shelf_id (shelf_id),
+    CONSTRAINT stocktake_lines_ibfk_1 FOREIGN KEY (item_id) REFERENCES items (id),
+    CONSTRAINT stocktake_lines_ibfk_2 FOREIGN KEY (shelf_id) REFERENCES shelves (id),
+    CONSTRAINT stocktake_lines_ibfk_3 FOREIGN KEY (stocktake_id) REFERENCES stocktakes (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 20. 月末出入汇总实盘填报表（对齐《月度出入库汇总表》）
+CREATE TABLE IF NOT EXISTS monthly_checks (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    `year_month` VARCHAR(7) NOT NULL,
+    warehouse_id BIGINT NOT NULL DEFAULT 0,
+    item_id BIGINT NOT NULL,
+    actual_qty DECIMAL(18, 4) NULL,
+    diff_reason VARCHAR(200) NOT NULL DEFAULT '',
+    checker VARCHAR(80) NOT NULL DEFAULT '',
+    supervisor VARCHAR(80) NOT NULL DEFAULT '',
+    check_date VARCHAR(20) NOT NULL DEFAULT '',
+    updated_by BIGINT NULL,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_monthly_check (`year_month`, warehouse_id, item_id),
+    KEY item_id (item_id),
+    KEY updated_by (updated_by),
+    CONSTRAINT monthly_checks_ibfk_1 FOREIGN KEY (item_id) REFERENCES items (id),
+    CONSTRAINT monthly_checks_ibfk_2 FOREIGN KEY (updated_by) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 21. 报废处置申请单及明细（对齐《处置申请单》4级审批签字+核销）
+CREATE TABLE IF NOT EXISTS scraps (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    document VARCHAR(80) NOT NULL,
+    requester_id BIGINT NOT NULL,
+    warehouse_id BIGINT NOT NULL,
+    dept_name VARCHAR(80) NOT NULL DEFAULT '',
+    reason VARCHAR(300) NOT NULL DEFAULT '',
+    dispose_method VARCHAR(120) NOT NULL DEFAULT '',
+    dispose_result VARCHAR(300) NOT NULL DEFAULT '',
+    status VARCHAR(24) NOT NULL DEFAULT '待物业核实',
+    reject_reason VARCHAR(300) NOT NULL DEFAULT '',
+    property_approver_id BIGINT NULL,
+    property_approved_at DATETIME NULL,
+    property_comment VARCHAR(300) NOT NULL DEFAULT '',
+    verify_approver_id BIGINT NULL,
+    verify_approved_at DATETIME NULL,
+    verify_comment VARCHAR(300) NOT NULL DEFAULT '',
+    vice_approver_id BIGINT NULL,
+    vice_approved_at DATETIME NULL,
+    vice_comment VARCHAR(300) NOT NULL DEFAULT '',
+    director_approver_id BIGINT NULL,
+    director_approved_at DATETIME NULL,
+    director_comment VARCHAR(300) NOT NULL DEFAULT '',
+    disposer_id BIGINT NULL,
+    disposed_at DATETIME NULL,
+    created DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY document (document),
+    KEY ix_scraps_status (status),
+    KEY requester_id (requester_id),
+    KEY warehouse_id (warehouse_id),
+    KEY property_approver_id (property_approver_id),
+    KEY verify_approver_id (verify_approver_id),
+    KEY vice_approver_id (vice_approver_id),
+    KEY director_approver_id (director_approver_id),
+    KEY disposer_id (disposer_id),
+    CONSTRAINT scraps_ibfk_1 FOREIGN KEY (director_approver_id) REFERENCES users (id),
+    CONSTRAINT scraps_ibfk_2 FOREIGN KEY (disposer_id) REFERENCES users (id),
+    CONSTRAINT scraps_ibfk_3 FOREIGN KEY (property_approver_id) REFERENCES users (id),
+    CONSTRAINT scraps_ibfk_4 FOREIGN KEY (requester_id) REFERENCES users (id),
+    CONSTRAINT scraps_ibfk_5 FOREIGN KEY (verify_approver_id) REFERENCES users (id),
+    CONSTRAINT scraps_ibfk_6 FOREIGN KEY (vice_approver_id) REFERENCES users (id),
+    CONSTRAINT scraps_ibfk_7 FOREIGN KEY (warehouse_id) REFERENCES warehouses (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS scrap_lines (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    scrap_id BIGINT NOT NULL,
+    item_id BIGINT NOT NULL,
+    qty DECIMAL(18, 4) NOT NULL,
+    purchase_date VARCHAR(20) NOT NULL DEFAULT '',
+    reason VARCHAR(200) NOT NULL DEFAULT '',
+    note VARCHAR(200) NOT NULL DEFAULT '',
+    PRIMARY KEY (id),
+    KEY scrap_id (scrap_id),
+    KEY item_id (item_id),
+    CONSTRAINT scrap_lines_ibfk_1 FOREIGN KEY (item_id) REFERENCES items (id),
+    CONSTRAINT scrap_lines_ibfk_2 FOREIGN KEY (scrap_id) REFERENCES scraps (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 -- =============================================================================
 -- 基础必选数据（幂等写入）
 -- =============================================================================
 
 -- 标记当前迁移版本为 head
-INSERT IGNORE INTO alembic_version (version_num) VALUES ('d6f2a38b9c04');
+INSERT IGNORE INTO alembic_version (version_num) VALUES ('e7a1b2c3d405');
 
 -- 默认申购终审阈值（2000 元）
 INSERT INTO purchase_settings (final_threshold)

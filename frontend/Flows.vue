@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { ElMessage, ElOption, ElSelect } from "element-plus";
 import Allocations from "./Allocations.vue"
+import IssueOrders from "./IssueOrders.vue"
 import { Refresh, Plus } from "@element-plus/icons-vue";
 type Row = Record<string, any>;
 const props = defineProps<{
@@ -15,11 +16,21 @@ const any = (a: string) =>
   props.data.user.grants.some((g: Row) => g.actions.includes(a));
 const tabs = computed(() =>
   [
-    { key: "entries", name: "物资流水" },
-    { key: "receive", name: "入库登记" },
-    { key: "issue", name: "领用出库" },
-    { key: "transfer_out", name: "移库 / 移架" },
-  ].filter((t) => any(t.key)),
+    { key: "entries", name: "物资流水", show: any("entries") },
+    { key: "receive", name: "入库登记", show: any("receive") },
+    {
+      key: "issue_orders",
+      name: "批量领用单",
+      show:
+        props.data.user.role === "admin" ||
+        any("apply") ||
+        any("approve") ||
+        any("issue_supervise") ||
+        any("issue"),
+    },
+    { key: "issue", name: "领用出库", show: any("issue") },
+    { key: "transfer_out", name: "移库 / 移架", show: any("transfer_out") },
+  ].filter((t) => t.show),
 );
 const tab = ref(tabs.value[0]?.key),
   busy = ref(false),
@@ -305,6 +316,7 @@ async function submit() {
         </button>
       </footer>
     </template>
+    <IssueOrders v-else-if="tab==='issue_orders'" :data="data" :can="can" :api="api" @reload="emit('reload')"/>
     <Allocations v-else-if="tab==='receive'||tab==='issue'" :key="tab" :inbound="tab==='receive'" :data="data" :can="can" :api="api" @complete="complete" @busy="busy=$event" @reload="emit('reload')"/>
     <form
       v-else-if="move"

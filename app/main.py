@@ -15,7 +15,16 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
-from . import deliveries as deliveries_api, flows, notify as notify_api, purchases as purchases_api
+from . import (
+    analytics as analytics_api,
+    catalog_io,
+    deliveries as deliveries_api,
+    flows,
+    issue_orders as issue_orders_api,
+    notify as notify_api,
+    purchases as purchases_api,
+    stocktake as stocktake_api,
+)
 from .access import can, check, grants, log, need, read
 from .db import (
     balances,
@@ -58,6 +67,15 @@ class ProductDetails(Form):
     brand: str = Field(default="", max_length=80)
     model: str = Field(default="", max_length=80)
     category_id: int | None = Field(default=None, gt=0)
+    spec: str | None = Field(default=None, max_length=80)
+    unit: str | None = Field(default=None, max_length=16)
+    list_price: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
+    discount_rate: Decimal | None = Field(default=None, gt=0, le=2)
+    discount_price: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
+    dept_name: str | None = Field(default=None, max_length=80)
+    safety_stock: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=4)
+    stock_status: str | None = Field(default=None, max_length=16)
+    note: str | None = Field(default=None, max_length=200)
 
 
 class Item(Named, ProductDetails):
@@ -66,6 +84,13 @@ class Item(Named, ProductDetails):
     spec: Text
     unit: str = Field(min_length=1, max_length=16)
     expiry_required: bool = False
+    list_price: Decimal = Field(default=Decimal("0"), ge=0, max_digits=18, decimal_places=2)
+    discount_rate: Decimal = Field(default=Decimal("1"), gt=0, le=2)
+    discount_price: Decimal = Field(default=Decimal("0"), ge=0, max_digits=18, decimal_places=2)
+    dept_name: str = Field(default="", max_length=80)
+    safety_stock: Decimal = Field(default=Decimal("0"), ge=0, max_digits=18, decimal_places=4)
+    stock_status: str = Field(default="正常", max_length=16)
+    note: str = Field(default="", max_length=200)
 
 
 class Opening(Form):
@@ -115,8 +140,12 @@ def current(req: Request):
 
 register(app, Annotated[dict, Depends(current)])
 flows.register(app, Annotated[dict, Depends(current)])
+catalog_io.register(app, Annotated[dict, Depends(current)])
 deliveries_api.register(app, Annotated[dict, Depends(current)])
 purchases_api.register(app, Annotated[dict, Depends(current)])
+issue_orders_api.register(app, Annotated[dict, Depends(current)])
+stocktake_api.register(app, Annotated[dict, Depends(current)])
+analytics_api.register(app, Annotated[dict, Depends(current)])
 notify_api.register(app, Annotated[dict, Depends(current)])
 
 
@@ -326,6 +355,12 @@ def update_details(
             )
             check(cat_ok is not None, "所属分类不存在", 422)
             vals["category_id"] = form.category_id
+        for opt_k in ("spec", "unit", "list_price", "discount_rate", "discount_price", "dept_name", "safety_stock", "stock_status", "note"):
+            v = getattr(form, opt_k, None)
+            if v is not None:
+                if opt_k == "stock_status" and v not in ("正常", "闲置", "损毁", "报废"):
+                    continue
+                vals[opt_k] = v
         db.execute(items.update().where(items.c.id == item_id).values(**vals))
         return {"id": item_id}
 
@@ -390,7 +425,10 @@ def workspace(user: Annotated[dict, Depends(current)]):
 
         result, visible = read(db, user)
         result.update(user=user, items=[], categories=[])
-        if any("issue" in g["actions"] for g in user["grants"]):
+        if any(
+            set(g["actions"]) & {"issue", "apply", "approve", "issue_supervise"}
+            for g in user["grants"]
+        ):
             result["recipients"] = rows(
                 select(users.c.id, users.c.name, users.c.username).where(users.c.active)
             )
@@ -422,17 +460,44 @@ def workspace(user: Annotated[dict, Depends(current)]):
                     if k in r:
                         r[k] = str(r[k])
         if can(user, "catalog") or any(
-            set(g["actions"]) & {"openings", "receive", "deliver", "purchase", "purchase_approve", "purchase_final"}
+            set(g["actions"])
+            & {
+                "openings",
+                "receive",
+                "deliver",
+                "purchase",
+                "purchase_approve",
+                "purchase_vice",
+                "purchase_final",
+                "apply",
+                "approve",
+                "issue_supervise",
+                "count",
+                "count_supervise",
+                "adjust",
+                "scrap_apply",
+                "scrap_property",
+                "scrap_verify",
+                "scrap_vice",
+                "scrap_director",
+                "scrap_dispose",
+                "export",
+            }
             for g in user["grants"]
         ):
             result["items"] = rows(select(items).order_by(items.c.id.desc()))
             result["categories"] = rows(select(categories).order_by(categories.c.path))
         elif item_ids:
             result["items"] = rows(select(items).where(items.c.id.in_(item_ids)))
+        for r in result["items"]:
+            for k in ("list_price", "discount_rate", "discount_price", "safety_stock"):
+                if k in r and r[k] is not None:
+                    r[k] = str(r[k])
         if (
             can(user, "deliver")
             or any(
-                set(g["actions"]) & {"receive", "purchase", "purchase_approve", "purchase_final"}
+                set(g["actions"])
+                & {"receive", "purchase", "purchase_approve", "purchase_vice", "purchase_final"}
                 for g in user["grants"]
             )
         ):
@@ -452,13 +517,19 @@ def workspace(user: Annotated[dict, Depends(current)]):
                 ]
             else:
                 result["supplier_depts"] = []
-        threshold = db.scalar(
-            select(purchase_settings.c.final_threshold)
-            .order_by(purchase_settings.c.id)
-            .limit(1)
+        p_cfg = (
+            db.execute(
+                select(purchase_settings.c.final_threshold, purchase_settings.c.require_vice)
+                .order_by(purchase_settings.c.id)
+                .limit(1)
+            )
+            .first()
         )
         result["purchase_threshold"] = str(
-            threshold if threshold is not None else Decimal("2000.00")
+            p_cfg.final_threshold if p_cfg is not None else Decimal("2000.00")
+        )
+        result["purchase_require_vice"] = (
+            bool(p_cfg.require_vice) if p_cfg is not None else True
         )
         return result
 
