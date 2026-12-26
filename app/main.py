@@ -334,7 +334,7 @@ def warehouse(form: Named, user: Annotated[dict, Depends(current)]):
 @app.post("/api/items")
 def item(form: Item, user: Annotated[dict, Depends(current)]):
     need(user, "items")
-    with engine.begin() as db:
+    with catalog_io.item_write_transaction() as db:
         vals = form.model_dump()
         if not vals["code"]:
             vals["code"] = catalog_io.generate_next_item_code(

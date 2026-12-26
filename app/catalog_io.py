@@ -1,6 +1,7 @@
 """Category & base material (Sheet 6) batch entry, Excel import, and export routes."""
 
 import re
+from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
 
@@ -107,6 +108,24 @@ def _ensure_cat_path(db, raw_path: str, root_id: int, root_path: str, by_path: d
     return cur_id, created
 
 
+@contextmanager
+def item_write_transaction():
+    """Serialize code selection and insertion across all catalog writers."""
+    with engine.begin() as db:
+        # The shared root exists even before the first item. Different categories
+        # and department aliases can resolve to the same code prefix. Lock before
+        # any consistent read so InnoDB REPEATABLE READ cannot reuse an old snapshot.
+        root_id = db.scalar(
+            select(categories.c.id)
+            .where(categories.c.parent_id.is_(None))
+            .order_by(categories.c.id)
+            .limit(1)
+            .with_for_update()
+        )
+        check(root_id is not None, "系统缺少根分类", 500)
+        yield db  # Commit or rollback releases the lock together with the writes.
+
+
 def _next_code(db, prefix: str, used_codes: set[str], seq_cache: dict[str, int]) -> str:
     if prefix not in seq_cache:
         rows = db.execute(select(items.c.code).where(items.c.code.like(f"{prefix}-%"))).scalars().all()
@@ -126,6 +145,7 @@ def _next_code(db, prefix: str, used_codes: set[str], seq_cache: dict[str, int])
 
 
 def generate_next_item_code(db, category_id: int | None = None, dept_name: str = "") -> str:
+    """Return a preview. For insertion, call inside item_write_transaction()."""
     dept_hint = str(dept_name or "").strip()
     if not dept_hint and category_id:
         cat = db.execute(
@@ -134,17 +154,7 @@ def generate_next_item_code(db, category_id: int | None = None, dept_name: str =
         if cat:
             dept_hint = cat.path or cat.name or ""
     prefix, _, _ = resolve_dept_prefix_rate(dept_hint)
-    rows = db.execute(select(items.c.code).where(items.c.code.like(f"{prefix}-%"))).scalars().all()
-    used = {c for c in rows if c}
-    max_n = 0
-    for code in used:
-        m = re.search(r"-(\d+)$", code)
-        if m:
-            max_n = max(max_n, int(m.group(1)))
-    seq = max_n + 1
-    while f"{prefix}-{seq:03d}" in used:
-        seq += 1
-    return f"{prefix}-{seq:03d}"
+    return _next_code(db, prefix, set(), {})
 
 
 async def _read_upload_bytes(request: Request, max_mb: int = 10) -> bytes:
@@ -273,7 +283,7 @@ def _import_items_sync(raw: bytes, filename: str, user: dict) -> dict:
     cats_created = 0
     errors: list[str] = []
 
-    with engine.begin() as db:
+    with item_write_transaction() as db:
         root, by_path, _ = _load_cats(db)
         check(root is not None, "系统缺少根分类", 500)
         existing_rows = db.execute(select(items)).all()
@@ -506,7 +516,7 @@ def register(app, dep):
         updated = 0
         cats_created = 0
         errors: list[str] = []
-        with engine.begin() as db:
+        with item_write_transaction() as db:
             root, by_path, _ = _load_cats(db)
             check(root is not None, "系统缺少根分类", 500)
             existing_rows = db.execute(select(items)).all()

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ItemCodeInput from "./ItemCodeInput.vue";
 import { computed, ref } from "vue";
 import {
   ElDialog,
@@ -43,25 +44,6 @@ const catForm = ref<Row>({});
 
 const itemDialog = ref(false);
 const itemForm = ref<Row>({});
-const codeTouched = ref(false);
-let codeReqSeq = 0;
-
-async function fillNextItemCode(force = true) {
-  const seq = ++codeReqSeq;
-  try {
-    const res = await props.api(
-      `items/next-code?category_id=${itemForm.value.category_id || ""}`,
-    );
-    if (seq !== codeReqSeq) return;
-    if (force || !codeTouched.value) {
-      itemForm.value.code = res?.code || "";
-      if (force) codeTouched.value = false;
-    }
-  } catch (e) {
-    if (force) ElMessage.error((e as Error).message);
-  }
-}
-
 const detailDialog = ref(false);
 const detailForm = ref<Row>({});
 
@@ -423,9 +405,7 @@ function openCreateItem() {
     stock_status: "正常",
     note: "",
   };
-  codeTouched.value = false;
   itemDialog.value = true;
-  void fillNextItemCode(false);
 }
 
 async function saveItem() {
@@ -796,28 +776,13 @@ const treeProps = computed(() => ({
     :close-on-click-modal="false"
   >
     <form @submit.prevent="saveItem">
-      <label>
-        物资编码
-        <div class="input-with-btn">
-          <input
-            maxlength="80"
-            v-model="itemForm.code"
-            placeholder="留空保存时自动生成，或点击右侧生成"
-            autocorrect="off"
-            autocapitalize="none"
-            spellcheck="false"
-            @input="codeTouched = true"
-          />
-          <button
-            type="button"
-            class="gen-btn"
-            :disabled="busy"
-            @click="fillNextItemCode(true)"
-          >
-            自动生成
-          </button>
-        </div>
-      </label>
+      <ItemCodeInput
+        v-if="itemDialog"
+        v-model="itemForm.code"
+        :category-id="itemForm.category_id"
+        :api="props.api"
+        :busy="busy"
+      />
       <div class="pair">
         <label>
           物资名称
@@ -843,11 +808,7 @@ const treeProps = computed(() => ({
       </label>
       <label>
         所属分类
-        <ElSelect
-          v-model="itemForm.category_id"
-          filterable
-          @change="if (!codeTouched) void fillNextItemCode(false);"
-        >
+        <ElSelect v-model="itemForm.category_id" filterable>
           <ElOption
             v-for="c in catList"
             :key="c.id"
