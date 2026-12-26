@@ -1207,7 +1207,9 @@ def register(app, dep):
         purchase_id: int, line_id: int, form: TempDecisionIn, user: dep
     ):
         check(can_decide_temp(user, form.action), "无权对该临时品名做入库决策")
-        with engine.begin() as db:
+        creates_item = form.action == "archive" and form.existing_item_id is None
+        transaction = catalog_io.item_write_transaction if creates_item else engine.begin
+        with transaction() as db:
             row = db.execute(
                 select(purchases)
                 .where(purchases.c.id == purchase_id)

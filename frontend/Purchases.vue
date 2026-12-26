@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ItemCodeInput from "./ItemCodeInput.vue";
 import { computed, onMounted, ref, watch } from "vue";
 import {
   ElDialog,
@@ -509,17 +510,6 @@ async function cancelPurchase(row: Row) {
     ElMessage.error((e as Error).message);
   } finally {
     busy.value = false;
-  }
-}
-
-async function fillDecideCode() {
-  try {
-    const res = await props.api(
-      `items/next-code?category_id=${decideForm.value.category_id || ""}`,
-    );
-    decideForm.value.code = res?.code || "";
-  } catch (e) {
-    ElMessage.error((e as Error).message);
   }
 }
 
@@ -1412,27 +1402,13 @@ function decisionLabel(d: string) {
       </div>
 
       <template v-if="decideMode === 'new'">
-        <label>
-          物资编码
-          <div class="input-with-btn">
-            <input
-              v-model="decideForm.code"
-              maxlength="80"
-              placeholder="留空自动生成"
-              autocorrect="off"
-              autocapitalize="none"
-              spellcheck="false"
-            />
-            <button
-              type="button"
-              class="gen-btn"
-              :disabled="busy"
-              @click="fillDecideCode"
-            >
-              自动生成
-            </button>
-          </div>
-        </label>
+        <ItemCodeInput
+          v-if="decideDialog"
+          v-model="decideForm.code"
+          :category-id="decideForm.category_id"
+          :api="props.api"
+          :busy="busy"
+        />
         <label>所属分类 *
           <select v-model="decideForm.category_id" required>
             <option v-for="c in catList" :key="c.id" :value="c.id">{{ c.path }}</option>

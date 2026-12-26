@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ItemCodeInput from "./ItemCodeInput.vue";
 import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { ElDialog, ElMessage, ElPopover, ElSelect, ElOption } from "element-plus";
 import {
@@ -440,16 +441,6 @@ function onOpeningItemChange(itemId: number) {
   const item = maps.value.items?.get(itemId);
   if (item?.expiry_required && !form.value.batch) {
     form.value.batch = genOpeningBatch(itemId);
-  }
-}
-async function fillNextItemCode() {
-  try {
-    const res = await api(
-      `items/next-code?category_id=${form.value.category_id || ""}`,
-    );
-    form.value.code = res?.code || "";
-  } catch (e) {
-    ElMessage.error((e as Error).message);
   }
 }
 async function api(path: string, body?: Row) {
@@ -1158,27 +1149,13 @@ onBeforeUnmount(() => {
                 :label="r.path" /></ElSelect
           ></label>
           <template v-if="key === 'items'">
-            <label>
-              物资编码
-              <div class="input-with-btn">
-                <input
-                  maxlength="80"
-                  v-model="form.code"
-                  placeholder="留空保存时自动生成，或点击右侧生成"
-                  autocorrect="off"
-                  autocapitalize="none"
-                  spellcheck="false"
-                />
-                <button
-                  type="button"
-                  class="gen-btn"
-                  :disabled="busy"
-                  @click="fillNextItemCode"
-                >
-                  自动生成
-                </button>
-              </div>
-            </label>
+            <ItemCodeInput
+              v-if="dialog"
+              v-model="form.code"
+              :category-id="form.category_id"
+              :api="api"
+              :busy="busy"
+            />
             <div class="pair"><label>品牌<input v-model="form.brand" maxlength="80" placeholder="选填"/></label><label>型号<input v-model="form.model" maxlength="80" placeholder="选填"/></label></div>
             <div class="pair">
               <label>规格<input required v-model="form.spec" /></label
